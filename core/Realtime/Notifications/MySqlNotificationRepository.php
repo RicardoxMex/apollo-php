@@ -25,7 +25,11 @@ class MySqlNotificationRepository implements NotificationRepository
 
     public function create(array $data): string
     {
-        $id = 'notif_' . bin2hex(random_bytes(8));
+        // Id ordenable: prefijo 'z' (mayor que cualquier id legacy hex aleatorio,
+        // para no quedar por debajo del high-water-mark de entrega) + timestamp
+        // en microsegundos en hex, que da orden cronológico al cursor
+        // `forUserAfterId` (id > lastDeliveredId, ORDER BY id ASC).
+        $id = 'notif_z' . sprintf('%013x', (int) (microtime(true) * 1000000)) . bin2hex(random_bytes(8));
 
         $this->table()->insert([
             'id' => $id,

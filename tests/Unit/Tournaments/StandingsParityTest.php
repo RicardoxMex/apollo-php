@@ -75,8 +75,8 @@ class StandingsParityTest extends TestCase
             $pdo->prepare("INSERT INTO tournament_participants (tournament_id, registration_id, team_id, player_id, seed, created_at) VALUES (?, ?, NULL, NULL, ?, ?)")
                 ->execute([$tournamentId, $registrationId, $i, date('Y-m-d H:i:s')]);
             $ids[$i] = (int) $pdo->lastInsertId();
-            $pdo->prepare("INSERT INTO teams (name, created_at, updated_at) VALUES (?, ?, ?)")
-                ->execute(['Equipo ' . chr(64 + $i), date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
+            $pdo->prepare("INSERT INTO teams (name, slug, created_at, updated_at) VALUES (?, ?, ?, ?)")
+                ->execute(['Equipo ' . chr(64 + $i), 'equipo-' . strtolower(chr(64 + $i)) . '-' . bin2hex(random_bytes(3)), date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
             $teamId = (int) $pdo->lastInsertId();
             $pdo->prepare('UPDATE tournament_participants SET team_id = ? WHERE id = ?')
                 ->execute([$teamId, $ids[$i]]);

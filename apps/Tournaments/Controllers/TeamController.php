@@ -26,6 +26,19 @@ class TeamController extends Controller
         }
     }
 
+    /** Equipos propios del actor (capitán): alta libre fuera de torneos. */
+    public function mine()
+    {
+        try {
+            return $this->json([
+                'success' => true,
+                'data' => $this->teams->listMine($this->actorId()),
+            ]);
+        } catch (\Throwable $e) {
+            return $this->json(['error' => 'No se pudieron listar tus equipos', 'message' => $e->getMessage()], 500);
+        }
+    }
+
     public function show($id)
     {
         try {
@@ -42,19 +55,32 @@ class TeamController extends Controller
     public function store()
     {
         try {
-            $data = $this->validate($this->body(), [
+            $body = $this->body();
+            $data = $this->validate($body, [
                 'name'     => 'required|string|max:100',
                 'contact'  => 'nullable|string|max:255',
+                'owner_name'  => 'nullable|string|max:150',
+                'owner_email' => 'nullable|email|max:255',
+                // Regex en vez de max: el validador interpreta strings numéricos
+                // como número y rechazaría teléfonos solo-dígitos (p. ej. 600111222).
+                'owner_phone' => ['nullable', 'string', 'regex:/^\+?[0-9][0-9\s().-]{5,29}$/'],
                 'image'    => 'nullable|string|max:500',
                 'captains' => 'nullable|array',
                 'players'  => 'nullable|array',
             ]);
+            // `validated()` descarta los arrays vacíos por `nullable`: conservar
+            // un `captains: []` explícito (alta sin dueño) para el servicio.
+            if (array_key_exists('captains', $body) && is_array($body['captains'])) {
+                $data['captains'] = $body['captains'];
+            }
             $team = $this->teams->create($this->actorId(), $data);
             return $this->json(['success' => true, 'data' => $team, 'message' => 'Equipo creado'], 201);
         } catch (ValidationException $e) {
             return $this->json(['error' => 'Validación', 'errors' => $e->errors()], 422);
         } catch (\InvalidArgumentException $e) {
             return $this->json(['error' => 'Validación', 'message' => $e->getMessage()], 400);
+        } catch (\RuntimeException $e) {
+            return $this->json(['error' => $e->getMessage()], (int) $e->getCode() ?: 403);
         } catch (\Throwable $e) {
             return $this->json(['error' => 'No se pudo crear el equipo', 'message' => $e->getMessage()], 500);
         }
@@ -73,6 +99,9 @@ class TeamController extends Controller
             $data = $this->validate($this->body(), [
                 'name'     => 'sometimes|string|max:100',
                 'contact'  => 'sometimes|nullable|string|max:255',
+                'owner_name'  => 'sometimes|nullable|string|max:150',
+                'owner_email' => 'sometimes|nullable|email|max:255',
+                'owner_phone' => ['sometimes', 'nullable', 'string', 'regex:/^\+?[0-9][0-9\s().-]{5,29}$/'],
                 'image'    => 'sometimes|nullable|string|max:500',
                 'captains' => 'sometimes|nullable|array',
                 'players'  => 'sometimes|nullable|array',
@@ -86,6 +115,8 @@ class TeamController extends Controller
             return $this->json(['error' => 'Validación', 'errors' => $e->errors()], 422);
         } catch (\InvalidArgumentException $e) {
             return $this->json(['error' => 'Validación', 'message' => $e->getMessage()], 400);
+        } catch (\RuntimeException $e) {
+            return $this->json(['error' => $e->getMessage()], (int) $e->getCode() ?: 403);
         } catch (\Throwable $e) {
             return $this->json(['error' => 'No se pudo actualizar el equipo', 'message' => $e->getMessage()], 500);
         }

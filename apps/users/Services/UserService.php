@@ -8,6 +8,17 @@ use Apps\Users\Repositories\UserRepository;
 
 class UserService
 {
+    /** Columnas reales de `users` que esta API administrativa puede escribir. */
+    private const WRITABLE_FIELDS = [
+        'username',
+        'email',
+        'first_name',
+        'last_name',
+        'phone',
+        'status',
+        'password',
+    ];
+
     private UserRepository $user;
 
     public function __construct(UserRepository $user)
@@ -38,11 +49,36 @@ class UserService
         return $this->user->query()->where('email', $email)->get();
     }
 
+    /**
+     * Filtra el payload a columnas reales (evita el 500 por `name`/`role`,
+     * columnas inexistentes) y hashea la contraseña (SEC: nunca texto plano).
+     */
+    private function prepare(array $data, bool $requirePassword): array
+    {
+        $data = array_intersect_key($data, array_flip(self::WRITABLE_FIELDS));
+
+        if (array_key_exists('password', $data)) {
+            if ($data['password'] === null || $data['password'] === '') {
+                unset($data['password']);
+            } else {
+                $data['password'] = password_hash((string) $data['password'], PASSWORD_DEFAULT);
+            }
+        }
+
+        if ($requirePassword && !isset($data['password'])) {
+            throw new \InvalidArgumentException('Password is required');
+        }
+
+        return $data;
+    }
+
     public function createUser(array $data): ?string
     {
+        $data = $this->prepare($data, true);
+
         // Validación básica
-        if (empty($data['name']) || empty($data['email'])) {
-            throw new \InvalidArgumentException('Name and email are required');
+        if (empty($data['username']) || empty($data['email'])) {
+            throw new \InvalidArgumentException('Username and email are required');
         }
 
         // Validar email
@@ -55,7 +91,21 @@ class UserService
 
     public function updateUser(int $id, array $data): int
     {
-        return $this->user->update($id, $data);
+        $data = $this->prepare($data, false);
+
+        if ($data === []) {
+            // Sin columnas escribibles: no-op, pero 0 significa "no existe".
+            return $this->user->find($id) ? 1 : 0;
+        }
+
+        $rows = $this->user->update($id, $data);
+
+        // Update sin cambios reales devuelve 0 filas: el usuario sí existe.
+        if ($rows === 0 && $this->user->find($id)) {
+            return 1;
+        }
+
+        return $rows;
     }
 
     public function deleteUser(int $id): int

@@ -5,12 +5,19 @@ namespace Apps\Tournaments\Controllers;
 use Apollo\Core\Container\Container;
 use Apollo\Core\Http\Controller;
 use Apollo\Core\Validation\ValidationException;
+use Apps\Tournaments\Controllers\Concerns\ResolvesOptionalUser;
 use Apps\Tournaments\Services\AnnouncementService;
+use Apps\Tournaments\Services\TournamentService;
 
 class AnnouncementController extends Controller
 {
-    public function __construct(Container $container, private AnnouncementService $announcements)
-    {
+    use ResolvesOptionalUser;
+
+    public function __construct(
+        Container $container,
+        private AnnouncementService $announcements,
+        private TournamentService $tournaments,
+    ) {
         parent::__construct($container);
     }
 
@@ -18,10 +25,13 @@ class AnnouncementController extends Controller
     public function index($tournamentId)
     {
         try {
+            $this->tournaments->findForRead((int) $tournamentId, $this->resolveUser());
             return $this->json([
                 'success' => true,
                 'data' => $this->announcements->listPublic((int) $tournamentId),
             ]);
+        } catch (\RuntimeException $e) {
+            return $this->json(['error' => $e->getMessage()], (int) $e->getCode() ?: 404);
         } catch (\Throwable $e) {
             return $this->json(['error' => 'No se pudieron listar los anuncios', 'message' => $e->getMessage()], 500);
         }

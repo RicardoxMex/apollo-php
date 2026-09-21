@@ -19,11 +19,11 @@ class Slugs
         'æ' => 'ae', 'œ' => 'oe', 'ß' => 'ss',
     ];
 
-    public static function from(string $title): string
+    public static function from(string $title, string $fallback = 'torneo'): string
     {
         $clean = strtr(mb_strtolower($title), self::MAP);
         $clean = (string) preg_replace('/[^a-z0-9]+/', '-', $clean);
         $clean = trim($clean, '-');
-        return mb_substr($clean === '' ? 'torneo' : $clean, 0, 60);
+        return mb_substr($clean === '' ? $fallback : $clean, 0, 60);
     }
 }

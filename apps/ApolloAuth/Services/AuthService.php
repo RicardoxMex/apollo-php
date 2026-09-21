@@ -155,6 +155,11 @@ class AuthService
      */
     public function authenticateFromToken(string $token): ?User
     {
+        // Un intento fallido no debe conservar el usuario/token previos
+        // (higiene de estado en procesos largos).
+        $this->user = null;
+        $this->token = null;
+
         try {
             $payload = JWTManager::validateToken($token);
             
@@ -168,7 +173,10 @@ class AuthService
                 ->where('expires_at', '>', now())
                 ->first();
 
-            if (!$session) {
+            // SEC (F-B04-05): la sesión debe pertenecer al `sub` del token;
+            // sin este binding, un jti propio con sub ajeno autenticaba a la
+            // víctima si el secreto JWT se filtraba.
+            if (!$session || (int) $session->user_id !== (int) ($payload['sub'] ?? 0)) {
                 return null;
             }
 
@@ -187,7 +195,7 @@ class AuthService
 
             return $user;
 
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             return null;
         }
     }
@@ -277,13 +285,19 @@ class AuthService
         }
 
         try {
+            // Rotación (D1): capturar el usuario ANTES de revocar. `logout()`
+            // limpia $this->user/$this->token; generar después con null era un
+            // TypeError no capturable por `catch (Exception)` (F-B04-03).
+            $user = $this->user;
+
             // Revoke current session
             $this->logout();
 
             // Generate new token
-            $tokenData = $this->generateToken($this->user);
-            $this->storeSession($this->user, $tokenData);
+            $tokenData = $this->generateToken($user);
+            $this->storeSession($user, $tokenData);
 
+            $this->user = $user;
             $this->token = $tokenData['token'];
 
             return [
@@ -291,7 +305,7 @@ class AuthService
                 'expires_at' => $tokenData['expires_at']
             ];
 
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             return null;
         }
     }

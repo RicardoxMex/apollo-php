@@ -10,7 +10,12 @@ return new class extends Migration
         Schema::create('teams', function ($table) {
             $table->id();
             $table->string('name', 150);
+            $table->string('slug', 100)->unique();
             $table->string('contact', 255)->nullable();
+            // Datos del dueño/representante a nivel de equipo; puede no existir
+            $table->string('owner_name', 150)->nullable();
+            $table->string('owner_email', 255)->nullable();
+            $table->string('owner_phone', 30)->nullable();
             $table->string('image', 500)->nullable();
             $table->timestamps();
             $table->softDeletes();

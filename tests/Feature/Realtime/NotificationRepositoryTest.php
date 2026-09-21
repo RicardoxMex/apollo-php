@@ -81,4 +81,26 @@ SQL);
         $this->assertCount(1, $this->repo->forUser(2));
         $this->assertCount(0, $this->repo->forUser(3));
     }
+
+    public function test_ids_are_time_ordered_for_polling_cursor(): void
+    {
+        $first = $this->repo->create(['user_id' => 9, 'type' => 'A', 'title' => 'a']);
+        usleep(1000);
+        $second = $this->repo->create(['user_id' => 9, 'type' => 'B', 'title' => 'b']);
+        usleep(1000);
+        $third = $this->repo->create(['user_id' => 9, 'type' => 'C', 'title' => 'c']);
+
+        // El cursor del poll (id > lastId) exige orden lexicográfico = cronológico.
+        $this->assertTrue($first < $second, "{$first} debe ser menor que {$second}");
+        $this->assertTrue($second < $third, "{$second} debe ser menor que {$third}");
+
+        // Con ids aleatorios, `third` podía quedar por debajo del high-water-mark
+        // (nunca entregada). Aquí debe devolverla exactamente una vez.
+        $after = $this->repo->forUserAfterId(9, $second, 10);
+        $this->assertCount(1, $after);
+        $this->assertSame($third, $after[0]['id']);
+
+        // Y un id legacy aleatorio siempre queda por debajo de los ids nuevos.
+        $this->assertTrue('notif_ffffffffffffffff' < $first);
+    }
 }

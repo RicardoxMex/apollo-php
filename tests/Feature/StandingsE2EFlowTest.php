@@ -59,9 +59,12 @@ class StandingsE2EFlowTest extends TestCase
         }
     }
 
-    private function dispatchGet(string $uri): array
+    private function dispatchGet(string $uri, string $token = ''): array
     {
         $server = ['REQUEST_METHOD' => 'GET', 'REQUEST_URI' => $uri, 'HTTP_HOST' => 'localhost'];
+        if ($token !== '') {
+            $server['HTTP_AUTHORIZATION'] = 'Bearer ' . $token;
+        }
         $response = self::$app->handle(new Request([], [], [], [], [], $server, null));
         return [$response->getStatusCode(), json_decode((string) $response->getContent(), true)];
     }
@@ -123,7 +126,8 @@ class StandingsE2EFlowTest extends TestCase
             $this->assertSame(200, $status);
         }
 
-        [$status, $body] = $this->dispatchGet("/api/tournaments/{$tournamentId}/participants");
+        // SEC-02: la lectura de un torneo en borrador exige sesión (organizador).
+        [$status, $body] = $this->dispatchGet("/api/tournaments/{$tournamentId}/participants", $token);
         $this->assertSame(200, $status);
         $this->assertCount(4, $body['data']);
         $p = array_map(fn($x) => (int) $x['id'], $body['data']);
@@ -137,7 +141,7 @@ class StandingsE2EFlowTest extends TestCase
         ];
         $statId = $body['data'] ?: null;
         // El stat id se obtiene del detalle del torneo.
-        [$status, $body] = $this->dispatchGet("/api/tournaments/{$tournamentId}");
+        [$status, $body] = $this->dispatchGet("/api/tournaments/{$tournamentId}", $token);
         $statId = (int) $body['data']['stats'][0]['id'];
 
         $matchIds = [];
@@ -165,7 +169,7 @@ class StandingsE2EFlowTest extends TestCase
         }
 
         // ── AC-04: la tabla del servidor = la del frontend mock (mismo dataset) ──
-        [$status, $body] = $this->dispatchGet("/api/tournaments/{$tournamentId}/standings");
+        [$status, $body] = $this->dispatchGet("/api/tournaments/{$tournamentId}/standings", $token);
         $this->assertSame(200, $status);
         $rows = $body['data']['standings'];
 
@@ -188,7 +192,7 @@ class StandingsE2EFlowTest extends TestCase
 
         // ── Cache e invalidación (REQ-11): editar un marcador cambia la tabla ──
         // El GET anterior llenó la caché; el segundo GET usa la misma (mismo resultado).
-        [$status2, $body2] = $this->dispatchGet("/api/tournaments/{$tournamentId}/standings");
+        [$status2, $body2] = $this->dispatchGet("/api/tournaments/{$tournamentId}/standings", $token);
         $this->assertSame(200, $status2);
         $this->assertSame($rows[0]['pts'], $body2['data']['standings'][0]['pts'], 'Cache: mismo resultado en la ventana');
 
@@ -202,7 +206,7 @@ class StandingsE2EFlowTest extends TestCase
         ], $token);
         $this->assertSame(200, $status, 'Marcador editado');
 
-        [$status, $body] = $this->dispatchGet("/api/tournaments/{$tournamentId}/standings");
+        [$status, $body] = $this->dispatchGet("/api/tournaments/{$tournamentId}/standings", $token);
         $this->assertSame(200, $status);
         $rows = $body['data']['standings'];
         $this->assertSame('Delta FC', $rows[0]['name'], 'Tras la cache inválida, Delta lidera');

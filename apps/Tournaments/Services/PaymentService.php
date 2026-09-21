@@ -28,7 +28,8 @@ class PaymentService
 
     /**
      * Registra un pago manual (organizador). El monto sugerido es el fee del
-     * torneo; se valida monto > 0 y método permitido.
+     * torneo; se valida monto > 0, método permitido y que no exceda el saldo
+     * pendiente del destino (sin sobrepago; los abonos parciales suman al fee).
      */
     public function register(int $actorId, int $tournamentId, array $data, ?Request $request = null): array
     {
@@ -55,10 +56,24 @@ class PaymentService
 
         $registrationId = !empty($data['registration_id']) ? (int) $data['registration_id'] : null;
         if ($registrationId !== null) {
-            $stmt = $pdo->prepare('SELECT id FROM tournament_registrations WHERE id = ? AND tournament_id = ?');
+            $stmt = $pdo->prepare('SELECT id, status FROM tournament_registrations WHERE id = ? AND tournament_id = ?');
             $stmt->execute([$registrationId, $tournamentId]);
-            if (!$stmt->fetchColumn()) {
+            $registration = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$registration) {
                 throw new \InvalidArgumentException('La inscripción no pertenece a este torneo');
+            }
+            if (in_array($registration['status'], ['rejected', 'cancelled'], true)) {
+                $estado = $registration['status'] === 'rejected' ? 'rechazada' : 'cancelada';
+                throw new \InvalidArgumentException("No se puede registrar un pago de una inscripción {$estado}");
+            }
+        }
+
+        $participantId = !empty($data['participant_id']) ? (int) $data['participant_id'] : null;
+        if ($participantId !== null) {
+            $stmt = $pdo->prepare('SELECT id FROM tournament_participants WHERE id = ? AND tournament_id = ?');
+            $stmt->execute([$participantId, $tournamentId]);
+            if (!$stmt->fetchColumn()) {
+                throw new \InvalidArgumentException('El participante no pertenece a este torneo');
             }
         }
 
@@ -68,13 +83,20 @@ class PaymentService
             $status = 'paid';
         }
 
+        // No sobrepagar: un pago `paid` no puede exceder el saldo pendiente
+        // (fee − suma de pagos `paid` del mismo destino). Los abonos parciales
+        // siguen permitidos; un destino ya cubierto no admite más pagos.
+        if ($status === 'paid' && ($registrationId !== null || $participantId !== null)) {
+            $this->assertSaldoSuficiente($tournament, $registrationId, $participantId, $amount);
+        }
+
         $pdo->prepare(
             'INSERT INTO payments (tournament_id, registration_id, participant_id, amount, currency, method, reference, status, paid_at, recorded_by, notes, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([
             $tournamentId,
             $registrationId,
-            !empty($data['participant_id']) ? (int) $data['participant_id'] : null,
+            $participantId,
             $amount,
             strtoupper((string) ($data['currency'] ?? $tournament['currency'] ?? 'USD')),
             $method,
@@ -97,6 +119,54 @@ class PaymentService
         ], $request);
 
         return $this->show($paymentId);
+    }
+
+    /**
+     * No sobrepago (regla de negocio): el monto de un pago `paid` no puede exceder
+     * el saldo pendiente del destino (fee − suma de pagos `paid`). Un participante
+     * resuelve a su inscripción para no contar dos veces al mismo equipo.
+     * Lanza InvalidArgumentException (→ 400).
+     */
+    private function assertSaldoSuficiente(array $tournament, ?int $registrationId, ?int $participantId, float $amount): void
+    {
+        $fee = (float) ($tournament['registration_fee'] ?? 0);
+
+        if ($fee <= 0) {
+            throw new \InvalidArgumentException('El torneo no tiene cuota de inscripción');
+        }
+
+        $pdo = $this->pdo();
+
+        if ($registrationId === null && $participantId !== null) {
+            $stmt = $pdo->prepare('SELECT registration_id FROM tournament_participants WHERE id = ?');
+            $stmt->execute([$participantId]);
+            $resolved = $stmt->fetchColumn();
+            $registrationId = $resolved !== false && $resolved !== null ? (int) $resolved : null;
+        }
+
+        if ($registrationId !== null) {
+            $stmt = $pdo->prepare(
+                "SELECT COALESCE(SUM(amount), 0) FROM payments
+                 WHERE status = 'paid'
+                   AND (registration_id = ? OR participant_id IN (SELECT id FROM tournament_participants WHERE registration_id = ?))"
+            );
+            $stmt->execute([$registrationId, $registrationId]);
+            $yaPagado = 'La inscripción ya está pagada';
+        } else {
+            $stmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE participant_id = ? AND status = 'paid'");
+            $stmt->execute([$participantId]);
+            $yaPagado = 'El participante ya está pagado';
+        }
+
+        $restante = round($fee - (float) $stmt->fetchColumn(), 2);
+
+        if ($restante <= 0) {
+            throw new \InvalidArgumentException($yaPagado);
+        }
+
+        if (round($amount - $restante, 2) > 0) {
+            throw new \InvalidArgumentException('El monto excede el saldo pendiente ($' . number_format($restante, 2) . ')');
+        }
     }
 
     /**

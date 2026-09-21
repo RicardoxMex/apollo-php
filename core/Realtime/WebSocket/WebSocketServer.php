@@ -52,6 +52,9 @@ class WebSocketServer
     /** High-water-mark de notificaciones entregadas por usuario (id). */
     private array $lastDeliveredId = [];
 
+    /** @var array<string, TcpConnection> conexión de dominio → conexión Workerman */
+    private array $tcpConnections = [];
+
     private string $deliveryStateFile;
 
     public function __construct(string $basePath, ?RealtimeConfig $config = null)
@@ -181,7 +184,23 @@ class WebSocketServer
 
             $timeout = (int) $this->config->connectionTimeout();
 
-            // sweep de inactivas
+            // Las conexiones expiradas se cierran a nivel TCP: el cliente detecta
+            // la desconexión y reconecta. Si solo se quitaran del manager (sweep),
+            // el socket seguiría "abierto" en el navegador sin recibir nada.
+            foreach ($this->connections->getConnections() as $connection) {
+                if (!$connection->isExpired($timeout)) {
+                    continue;
+                }
+
+                $tcp = $this->tcpConnections[$connection->id()] ?? null;
+
+                if ($tcp !== null) {
+                    $this->log("Heartbeat: cerrando conexión inactiva conn={$connection->id()} user={$connection->userId()}");
+                    $tcp->close();
+                }
+            }
+
+            // sweep de inactivas (respaldo por si alguna no tiene TCP asociado)
             $removed = $this->connections->sweep($timeout);
             if ($removed > 0) {
                 $this->log("Sweep: {$removed} conexiones eliminadas por inactividad");
@@ -224,6 +243,7 @@ class WebSocketServer
         // Asocia la Connection de dominio con la conexión Workerman.
         $connection->domainConnection = $domainConnection;
         $connection->domainConnectionId = $domainConnection->id();
+        $this->tcpConnections[$domainConnection->id()] = $connection;
 
         // Wire del send: serializa el payload a JSON y lo envía como frame WS.
         $domainConnection->attachResource(function (array $payload) use ($connection) {
@@ -309,6 +329,7 @@ class WebSocketServer
     {
         $domainConnection = $connection->domainConnection ?? null;
         if ($domainConnection instanceof Connection) {
+            unset($this->tcpConnections[$domainConnection->id()]);
             $this->connections->disconnect($domainConnection->id());
             $this->log("Client disconnected: conn={$domainConnection->id()} user={$domainConnection->userId()}");
         }

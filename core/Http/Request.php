@@ -273,30 +273,35 @@ class Request
     
     public function ip(): string
     {
-        // Verificar headers de proxy primero
-        $headers = [
-            'HTTP_X_FORWARDED_FOR',
-            'HTTP_X_REAL_IP',
-            'HTTP_CLIENT_IP',
-            'HTTP_X_CLUSTER_CLIENT_IP',
-            'HTTP_X_FORWARDED',
-            'HTTP_FORWARDED_FOR',
-            'HTTP_FORWARDED'
-        ];
-        
-        foreach ($headers as $header) {
-            if (!empty($this->server[$header])) {
-                $ips = explode(',', $this->server[$header]);
-                $ip = trim($ips[0]);
-                
-                // Validar que sea una IP válida
-                if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
-                    return $ip;
+        // SEC (F-B04-02): los headers de proxy son spoofeables por el cliente;
+        // solo se confían si el despliegue declara un proxy controlado
+        // (TRUST_PROXY=true). Por defecto se usa la IP real de la conexión.
+        if (filter_var(env('TRUST_PROXY', false), FILTER_VALIDATE_BOOLEAN)) {
+            // Verificar headers de proxy primero
+            $headers = [
+                'HTTP_X_FORWARDED_FOR',
+                'HTTP_X_REAL_IP',
+                'HTTP_CLIENT_IP',
+                'HTTP_X_CLUSTER_CLIENT_IP',
+                'HTTP_X_FORWARDED',
+                'HTTP_FORWARDED_FOR',
+                'HTTP_FORWARDED'
+            ];
+
+            foreach ($headers as $header) {
+                if (!empty($this->server[$header])) {
+                    $ips = explode(',', $this->server[$header]);
+                    $ip = trim($ips[0]);
+
+                    // Validar que sea una IP válida
+                    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                        return $ip;
+                    }
                 }
             }
         }
-        
-        // Fallback a REMOTE_ADDR
+
+        // Fallback: la IP real de la conexión (no spoofeable)
         return $this->server['REMOTE_ADDR'] ?? '127.0.0.1';
     }
 

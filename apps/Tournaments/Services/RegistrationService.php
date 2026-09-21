@@ -30,6 +30,7 @@ class RegistrationService
         $message = $data['message'] ?? null;
 
         $pdo = $this->pdo();
+        $esOrganizador = (int) $tournament['organizer_id'] === $actorId;
 
         // Anti double-registration: pending/accepted with the same participant.
         // Una fila rejected/cancelled del mismo participante NO bloquea: se
@@ -41,9 +42,21 @@ class RegistrationService
         $stmt->execute([$tournamentId]);
         $isFull = ((int) $stmt->fetchColumn()) >= (int) $tournament['max_participants'];
 
-        $check = TournamentRules::validateRegistration($tournament, $teamId, $playerId, $alreadyRegistered, $isFull, (int) $tournament['organizer_id'] === $actorId);
+        $check = TournamentRules::validateRegistration($tournament, $teamId, $playerId, $alreadyRegistered, $isFull, $esOrganizador);
         if (!$check['ok']) {
             throw new \RuntimeException($check['reason'], 409);
+        }
+
+        // Seguridad (SEC-01): un participante solo inscribe equipos que
+        // gestiona (capitán). Los equipos sin capitanes (alta del
+        // organizador/legado) quedan fuera de la restricción; el organizador
+        // NO puede inscribir equipos con capitanes ajenos (era el vector de
+        // escalada de ownership).
+        if ($teamId !== null && !$this->puedeInscribirEquipo($actorId, $teamId)) {
+            throw new \RuntimeException('Solo puedes inscribir equipos que gestionas', 403);
+        }
+        if ($playerId !== null && !$this->puedeInscribirJugador($actorId, $playerId)) {
+            throw new \RuntimeException('Solo puedes inscribir jugadores que gestionas', 403);
         }
 
         if ($existing !== null) {
@@ -459,6 +472,41 @@ class RegistrationService
         $stmt = $pdo->prepare('SELECT 1 FROM players WHERE id = ? AND user_id = ?');
         $stmt->execute([$playerId, $actorId]);
         return (bool) $stmt->fetchColumn();
+    }
+
+    /**
+     * ¿Puede el actor inscribir este equipo? Solo se exige capitanía cuando el
+     * equipo tiene capitanes registrados; los equipos sin capitán (alta del
+     * organizador con `captains: []` o legado) no quedan restringidos aquí.
+     */
+    private function puedeInscribirEquipo(int $actorId, int $teamId): bool
+    {
+        $stmt = $this->pdo()->prepare('SELECT COUNT(*) FROM team_captains WHERE team_id = ?');
+        $stmt->execute([$teamId]);
+        if ((int) $stmt->fetchColumn() === 0) {
+            return true;
+        }
+
+        $stmt = $this->pdo()->prepare('SELECT 1 FROM team_captains WHERE team_id = ? AND user_id = ? LIMIT 1');
+        $stmt->execute([$teamId, $actorId]);
+        return (bool) $stmt->fetchColumn();
+    }
+
+    /**
+     * ¿Puede el actor inscribir este jugador? Un jugador sin dueño (alta del
+     * organizador/legado) queda libre; con dueño, solo el propio jugador
+     * (SEC-01: mismo criterio que los equipos, sin bypass del organizador).
+     */
+    private function puedeInscribirJugador(int $actorId, int $playerId): bool
+    {
+        $stmt = $this->pdo()->prepare('SELECT user_id FROM players WHERE id = ?');
+        $stmt->execute([$playerId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return true; // inexistente: la validación de reglas decide
+        }
+
+        return $row['user_id'] === null || (int) $row['user_id'] === $actorId;
     }
 
     /**

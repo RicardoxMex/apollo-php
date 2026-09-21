@@ -84,7 +84,7 @@ class NotificationsTest extends TestCase
         $applicant = $this->createUser('jugador', 'jugador@notif.test');
 
         $team = self::$teams->create($organizer, ['name' => 'Alpha FC']);
-        $team2 = self::$teams->create($organizer, ['name' => 'Beta FC']);
+        $team2 = self::$teams->create($applicant, ['name' => 'Beta FC']);
 
         $tournament = self::$tournaments->create($organizer, [
             'title' => 'Copa Notificaciones',
@@ -124,7 +124,7 @@ class NotificationsTest extends TestCase
         $applicant = $this->createUser('jugmail', 'jugmail@notif.test');
 
         $team = self::$teams->create($organizer, ['name' => 'Alpha FC']);
-        $team2 = self::$teams->create($organizer, ['name' => 'Beta FC']);
+        $team2 = self::$teams->create($applicant, ['name' => 'Beta FC']);
 
         $tournament = self::$tournaments->create($organizer, [
             'title' => 'Copa Emails',

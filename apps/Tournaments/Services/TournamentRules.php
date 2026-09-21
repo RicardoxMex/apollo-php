@@ -134,10 +134,40 @@ class TournamentRules
     }
 
     /**
+     * Parses a prize amount from free text ("1000", "$400.00", "500€",
+     * "1.200,50") into a float. Returns null when no number can be read.
+     * Mirrors modules/mis-torneos/lib/monto.ts on the frontend.
+     */
+    public static function montoANumero(mixed $valor): ?float
+    {
+        if (is_int($valor) || is_float($valor)) {
+            return (float) $valor;
+        }
+        if (!is_string($valor)) {
+            return null;
+        }
+        $limpio = preg_replace('/[^\d.,]/', '', $valor) ?? '';
+        if ($limpio === '' || preg_match('/\d/', $limpio) !== 1) {
+            return null;
+        }
+        $sep = max(strrpos($limpio, '.') ?: -1, strrpos($limpio, ',') ?: -1);
+        if ($sep < 0) {
+            return (float) $limpio;
+        }
+        $cabeza = substr($limpio, 0, $sep);
+        $cola = substr($limpio, $sep + 1);
+        $colaEsMiles = strlen($cola) === 3 && preg_match('/[.,]/', $cabeza) !== 1;
+        $entero = str_replace(['.', ','], '', $colaEsMiles ? $cabeza . $cola : $cabeza);
+        $decimales = $colaEsMiles ? '' : $cola;
+        return (float) ($decimales === '' ? $entero : $entero . '.' . $decimales);
+    }
+
+    /**
      * Editable fields depending on the state (mirror of lib/edicion.ts):
      * - draft: all
      * - open: structural fields locked (sport, format, max_participants,
-     *          players_per_team, is_individual)
+     *          players_per_team, is_individual); prizes stay editable
+     *          (rewards do not affect registrations or the draw)
      * - live/finished: no editing
      */
     public static function editableFields(string $status): array
@@ -151,6 +181,7 @@ class TournamentRules
                 'title', 'description', 'location', 'image', 'start_date', 'end_date',
                 'registration_deadline', 'registration_fee', 'currency', 'visibility',
                 'minimum_age', 'rules', 'max_substitutes', 'season_id',
+                'prizes',
             ];
         }
 

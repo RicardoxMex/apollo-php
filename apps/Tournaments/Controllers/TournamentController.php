@@ -5,12 +5,15 @@ namespace Apps\Tournaments\Controllers;
 use Apollo\Core\Container\Container;
 use Apollo\Core\Http\Controller;
 use Apollo\Core\Validation\ValidationException;
+use Apps\Tournaments\Controllers\Concerns\ResolvesOptionalUser;
 use Apps\Tournaments\Services\DrawService;
 use Apps\Tournaments\Services\RegistrationService;
 use Apps\Tournaments\Services\TournamentService;
 
 class TournamentController extends Controller
 {
+    use ResolvesOptionalUser;
+
     private const RULES = [
         'title'                 => 'required|string|min:3|max:120',
         'format'                => 'required|in:eliminacion-directa,doble-eliminacion,round-robin,grupos,liga',
@@ -106,10 +109,10 @@ class TournamentController extends Controller
     {
         try {
             $tournament = $this->tournaments->show((int) $id);
-            if (!$tournament) {
-                return $this->json(['error' => 'Torneo no encontrado'], 404);
-            }
+            $this->tournaments->ensureReadable($tournament, $this->resolveUser());
             return $this->json(['success' => true, 'data' => $tournament]);
+        } catch (\RuntimeException $e) {
+            return $this->json(['error' => $e->getMessage()], (int) $e->getCode() ?: 404);
         } catch (\Throwable $e) {
             return $this->json(['error' => 'No se pudo obtener el torneo', 'message' => $e->getMessage()], 500);
         }
@@ -222,7 +225,10 @@ class TournamentController extends Controller
     public function participants($id)
     {
         try {
+            $this->tournaments->findForRead((int) $id, $this->resolveUser());
             return $this->json(['success' => true, 'data' => $this->tournaments->participants((int) $id)]);
+        } catch (\RuntimeException $e) {
+            return $this->json(['error' => $e->getMessage()], (int) $e->getCode() ?: 404);
         } catch (\Throwable $e) {
             return $this->json(['error' => 'No se pudieron listar los participantes', 'message' => $e->getMessage()], 500);
         }
@@ -234,6 +240,7 @@ class TournamentController extends Controller
     public function standings($id)
     {
         try {
+            $this->tournaments->findForRead((int) $id, $this->resolveUser());
             $standings = (new \Apps\Tournaments\Services\StandingsService())->compute((int) $id);
             return $this->json(['success' => true, 'data' => $standings]);
         } catch (\RuntimeException $e) {
@@ -288,7 +295,10 @@ class TournamentController extends Controller
     public function draws($id)
     {
         try {
+            $this->tournaments->findForRead((int) $id, $this->resolveUser());
             return $this->json(['success' => true, 'data' => $this->draws->show((int) $id)]);
+        } catch (\RuntimeException $e) {
+            return $this->json(['error' => $e->getMessage()], (int) $e->getCode() ?: 404);
         } catch (\Throwable $e) {
             return $this->json(['error' => 'No se pudo obtener el sorteo', 'message' => $e->getMessage()], 500);
         }
@@ -365,32 +375,6 @@ class TournamentController extends Controller
     private function actorId(): int
     {
         return (int) $this->request->user()->id;
-    }
-
-    /**
-     * Resuelve el usuario autenticado en rutas públicas (D-F0-4): si el
-     * request ya lo trae (middleware auth) lo reutiliza; si no, valida un
-     * Bearer token opcional sin rechazar al anónimo.
-     */
-    private function resolveUser(): ?\Apps\ApolloAuth\Models\User
-    {
-        if ($this->request->hasUser()) {
-            return $this->request->user();
-        }
-
-        $header = (string) $this->request->header('Authorization', '');
-        if (!str_starts_with($header, 'Bearer ')) {
-            return null;
-        }
-
-        $user = app(\Apps\ApolloAuth\Services\AuthService::class)
-            ->authenticateFromToken(substr($header, 7));
-
-        if ($user) {
-            $this->request->setUser($user);
-        }
-
-        return $user;
     }
 
     private function body(): array

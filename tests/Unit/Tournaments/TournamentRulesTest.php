@@ -153,6 +153,7 @@ class TournamentRulesTest extends TestCase
         $this->assertContains('max_participants', $draft);
         $this->assertContains('players_per_team', $draft);
         $this->assertContains('clasificados_eliminacion', $draft);
+        $this->assertContains('prizes', $draft);
 
         $open = TournamentRules::editableFields('open');
         $this->assertNotContains('sport', $open);
@@ -161,6 +162,9 @@ class TournamentRulesTest extends TestCase
         $this->assertNotContains('players_per_team', $open);
         $this->assertNotContains('clasificados_eliminacion', $open);
         $this->assertContains('title', $open);
+        // Los premios no son estructurales: se pueden añadir con el torneo abierto.
+        $this->assertContains('prizes', $open);
+        $this->assertNotContains('stats', $open);
 
         $this->assertSame([], TournamentRules::editableFields('live'));
         $this->assertSame([], TournamentRules::editableFields('finished'));
@@ -171,8 +175,12 @@ class TournamentRulesTest extends TestCase
         $filtered = TournamentRules::filterEditableFields('open', [
             'title' => 'Nuevo', 'sport' => 'Fútbol', 'format' => 'grupos', 'max_participants' => 99,
             'clasificados_eliminacion' => 4,
+            'prizes' => [['position' => 1, 'amount' => '500', 'label' => 'Trofeo']],
         ]);
-        $this->assertSame(['title' => 'Nuevo'], $filtered);
+        $this->assertSame(
+            ['title' => 'Nuevo', 'prizes' => [['position' => 1, 'amount' => '500', 'label' => 'Trofeo']]],
+            $filtered
+        );
 
         // ENUM mapping while filtering
         $filtered = TournamentRules::filterEditableFields('draft', ['visibility' => 'publico', 'format' => 'grupos']);
@@ -281,5 +289,22 @@ class TournamentRulesTest extends TestCase
         $this->assertNull(TournamentRules::teamCountError('round_robin', 5));
         $this->assertNull(TournamentRules::teamCountError('league', 3));
         $this->assertNull(TournamentRules::teamCountError('formato-desconocido', 6));
+    }
+
+    public function test_monto_a_numero_parsea_texto_libre(): void
+    {
+        $this->assertSame(1000.0, TournamentRules::montoANumero('1000'));
+        $this->assertSame(1000.0, TournamentRules::montoANumero('1000 peso uwu'), 'tolera texto alrededor del número');
+        $this->assertSame(400.0, TournamentRules::montoANumero('$400.00'));
+        $this->assertSame(500.0, TournamentRules::montoANumero('500€'));
+        $this->assertSame(1200.0, TournamentRules::montoANumero('1.200 €'));
+        $this->assertSame(1200.0, TournamentRules::montoANumero('1,200.00'));
+        $this->assertSame(1200.5, TournamentRules::montoANumero('1.200,50'));
+        $this->assertSame(400.0, TournamentRules::montoANumero(400));
+        $this->assertSame(400.0, TournamentRules::montoANumero(400.0));
+
+        $this->assertNull(TournamentRules::montoANumero(''));
+        $this->assertNull(TournamentRules::montoANumero('peso uwu'));
+        $this->assertNull(TournamentRules::montoANumero(null));
     }
 }

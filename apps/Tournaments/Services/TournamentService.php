@@ -124,6 +124,55 @@ class TournamentService
         return $tournament;
     }
 
+    /**
+     * Gate de lectura pública (SEC-02): un torneo es legible sin sesión solo
+     * si su visibilidad es pública y su estado es público (misma regla que el
+     * listado, D-F0-4). El organizador y el admin autenticados siempre leen.
+     */
+    public function isPubliclyReadable(array $tournament): bool
+    {
+        // `show()` devuelve la visibilidad mapeada a la API ('publico'/'privado');
+        // `find()` devuelve el valor de BD ('public'/'private'): aceptar ambos.
+        $visibility = $tournament['visibility'] ?? '';
+        $esPublica = $visibility === 'public' || $visibility === 'publico';
+
+        return $esPublica
+            && in_array($tournament['status'] ?? '', self::PUBLIC_STATUSES, true);
+    }
+
+    /**
+     * Aplica el gate de lectura: 404 (no 403) para no revelar la existencia de
+     * torneos privados/borradores por enumeración de IDs.
+     */
+    public function ensureReadable(?array $tournament, ?User $user): void
+    {
+        if (!$tournament || ($tournament['deleted_at'] ?? null) !== null) {
+            throw new \RuntimeException('Torneo no encontrado', 404);
+        }
+
+        if ($this->isPubliclyReadable($tournament)) {
+            return;
+        }
+
+        if ($user && ((int) $user->id === (int) $tournament['organizer_id'] || $user->hasAnyRole(['admin']))) {
+            return;
+        }
+
+        throw new \RuntimeException('Torneo no encontrado', 404);
+    }
+
+    /**
+     * Carga un torneo para lectura aplicando el gate (SEC-02). Usado por los
+     * endpoints públicos que no pasan por `show()`.
+     */
+    public function findForRead(int $id, ?User $user): array
+    {
+        $tournament = $this->tournaments->find($id);
+        $this->ensureReadable($tournament, $user);
+
+        return $tournament;
+    }
+
 /**
      * Creates the tournament (draft) with optional prizes and stats.
      */
@@ -268,7 +317,11 @@ if ($editable === [] && $data !== []) {
             unset($editable['stats'], $editable['prizes']);
         }
 
-        $this->tournaments->update($id, $editable);
+        // Un update solo de premios/stats deja $editable vacío: no hay columnas
+        // que actualizar en la tabla principal (un UPDATE sin SET es SQL inválido).
+        if ($editable !== []) {
+            $this->tournaments->update($id, $editable);
+        }
         $this->audit->record($actorId, 'tournament', $id, 'torneo:actualizar', $tournament, $editable, $request);
         return $this->show($id);
     }
@@ -308,10 +361,19 @@ if ($editable === [] && $data !== []) {
         if (!empty($data['prizes']) && is_array($data['prizes'])) {
             $stmt = $pdo->prepare('INSERT INTO tournament_prizes (tournament_id, position, amount, currency, label) VALUES (?, ?, ?, ?, ?)');
             foreach (array_slice($data['prizes'], 0, 3) as $prize) {
+                $crudo = $prize['amount'] ?? null;
+                $monto = ($crudo === null || (is_string($crudo) && trim($crudo) === ''))
+                    ? 0.0
+                    : TournamentRules::montoANumero($crudo);
+                if ($monto === null) {
+                    throw new \InvalidArgumentException(
+                        'Monto de premio inválido: usa un número, con o sin moneda (ej. 1000 o 500€).'
+                    );
+                }
                 $stmt->execute([
                     $id,
                     (int) ($prize['position'] ?? 1),
-                    $prize['amount'] ?? 0,
+                    $monto,
                     strtoupper($prize['currency'] ?? $data['currency'] ?? 'USD'),
                     $prize['label'] ?? null,
                 ]);

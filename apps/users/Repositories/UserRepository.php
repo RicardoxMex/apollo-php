@@ -9,10 +9,13 @@ class UserRepository extends BaseRepository
 {
     protected string $table = 'users';
 
-    // Campos en los que se puede buscar
+    // Campos reales de `users` en los que se puede buscar. Antes incluía
+    // `name` (columna inexistente): GET /api/users?search= devolvía 500 con
+    // fuga del mensaje SQL (misma familia que F-B04-04).
     protected array $searchable = [
-        'name',
+        'username',
         'email',
-        'username'
+        'first_name',
+        'last_name',
     ];
 }

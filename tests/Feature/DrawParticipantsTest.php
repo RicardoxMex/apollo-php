@@ -49,8 +49,8 @@ class DrawParticipantsTest extends SqliteTestCase
 
     private function createTeam(string $name): int
     {
-        $stmt = self::$pdo->prepare('INSERT INTO teams (name, created_at, updated_at) VALUES (?, ?, ?)');
-        $stmt->execute([$name, date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
+        $stmt = self::$pdo->prepare('INSERT INTO teams (name, slug, created_at, updated_at) VALUES (?, ?, ?, ?)');
+        $stmt->execute([$name, 'equipo-' . bin2hex(random_bytes(4)), date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
         return (int) self::$pdo->lastInsertId();
     }
 

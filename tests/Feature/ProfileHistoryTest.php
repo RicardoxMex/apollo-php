@@ -94,13 +94,13 @@ class ProfileHistoryTest extends TestCase
             ->execute([$otro, $applicant, date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
 
         // Equipos: el applicant es capitán de uno y jugador de otro.
-        self::$pdo->prepare("INSERT INTO teams (name, created_at, updated_at) VALUES ('Equipo Capitán', ?, ?)")
+        self::$pdo->prepare("INSERT INTO teams (name, slug, created_at, updated_at) VALUES ('Equipo Capitán', 'equipo-capitan', ?, ?)")
             ->execute([date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
         $teamCap = (int) self::$pdo->lastInsertId();
         self::$pdo->prepare('INSERT INTO team_captains (team_id, user_id) VALUES (?, ?)')
             ->execute([$teamCap, $applicant]);
 
-        self::$pdo->prepare("INSERT INTO teams (name, created_at, updated_at) VALUES ('Equipo Jugador', ?, ?)")
+        self::$pdo->prepare("INSERT INTO teams (name, slug, created_at, updated_at) VALUES ('Equipo Jugador', 'equipo-jugador', ?, ?)")
             ->execute([date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
         $teamPlay = (int) self::$pdo->lastInsertId();
         self::$pdo->prepare("INSERT INTO players (user_id, name, jersey_number, created_at, updated_at) VALUES (?, 'Jugador', 7, ?, ?)")

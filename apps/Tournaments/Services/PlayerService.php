@@ -47,7 +47,9 @@ class PlayerService
     /**
      * Ownership de un jugador (R-PERIM-02): dueño (user_id), capitán de un
      * equipo que lo contiene, u organizador de algún torneo donde el jugador
-     * está inscrito o participa. El admin se resuelve en el controlador.
+     * tiene una inscripción ACEPTADA (o fila de participante). Una solicitud
+     * pending/rejected/cancelled no concede gestión (SEC-01). El admin se
+     * resuelve en el controlador.
      */
     public function canManage(int $userId, array $player): bool
     {
@@ -80,7 +82,7 @@ class PlayerService
                AND t.deleted_at IS NULL
                AND (
                     EXISTS (SELECT 1 FROM tournament_registrations r
-                            WHERE r.tournament_id = t.id AND r.player_id = ?)
+                            WHERE r.tournament_id = t.id AND r.player_id = ? AND r.status = \'accepted\')
                     OR EXISTS (SELECT 1 FROM tournament_participants p
                                WHERE p.tournament_id = t.id AND p.player_id = ?)
                )

@@ -90,6 +90,8 @@ $router->group(['middleware' => ['auth', 'cors']], function ($router) {
 
     // Teams, players, seasons
     $router->get('/teams', [TeamController::class, 'index'])->name('teams.index');
+    // Equipos propios del actor (capitán) — debe ir antes de /teams/{id}
+    $router->get('/teams/mine', [TeamController::class, 'mine'])->name('teams.mine');
     $router->post('/teams', [TeamController::class, 'store'])->name('teams.store');
     $router->get('/teams/{id}', [TeamController::class, 'show'])->where(['id' => '\d+'])->name('teams.show');
     $router->put('/teams/{id}', [TeamController::class, 'update'])->where(['id' => '\d+'])->name('teams.update');

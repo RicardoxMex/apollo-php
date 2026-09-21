@@ -80,7 +80,7 @@ class TournamentsSqliteFlowTest extends TestCase
         // 1. Teams (the creator becomes captain)
         $team1 = self::$teams->create($organizer, ['name' => 'Los Pumas', 'contact' => 'a@x.com']);
         $team2 = self::$teams->create($organizer, ['name' => 'Las Águilas']);
-        $team3 = self::$teams->create($organizer, ['name' => 'Los Tigres']);
+        $team3 = self::$teams->create($applicant1, ['name' => 'Los Tigres']);
         $this->assertNotNull($team1);
         $this->assertCount(1, $team1['captains']);
         $this->assertSame($organizer, (int) $team1['captains'][0]['id']);
@@ -237,6 +237,71 @@ class TournamentsSqliteFlowTest extends TestCase
         foreach ($teamIds as $teamId) {
             $registration = self::$registrations->apply($organizer, $tournamentId, ['team_id' => $teamId]);
             self::$registrations->decide($organizer, $tournamentId, (int) $registration['id'], ['action' => 'accepted']);
+        }
+    }
+
+    /**
+     * Los premios no son campos estructurales: con el torneo abierto se pueden
+     * añadir/reemplazar (y quitar), mientras el resto de estructurales se ignora.
+     */
+    public function test_open_tournament_accepts_prize_changes(): void
+    {
+        $organizer = $this->createUser('org-premios', 'premios@test.local');
+
+        $tournament = self::$tournaments->create($organizer, [
+            'title' => 'Copa Premios',
+            'sport' => 'Fútbol',
+            'format' => 'liga',
+            'max_participants' => 6,
+            'visibility' => 'publico',
+        ]);
+        $id = (int) $tournament['id'];
+        $this->assertSame('draft', $tournament['status']);
+
+        $published = self::$tournaments->transition($organizer, $id, 'publish');
+        $this->assertSame('open', $published['status']);
+
+        $updated = self::$tournaments->update($organizer, $id, [
+            'title' => 'Copa Premios',
+            'sport' => 'Baloncesto',      // estructural: se ignora
+            'format' => 'grupos',         // estructural: se ignora
+            'max_participants' => 99,     // estructural: se ignora
+            'prizes' => [
+                ['position' => 1, 'amount' => 400, 'label' => 'Trofeo', 'currency' => 'USD'],
+                ['position' => 2, 'amount' => 150, 'label' => 'Medallas'],
+            ],
+        ]);
+
+        $this->assertCount(2, $updated['prizes']);
+        $this->assertSame('Trofeo', $updated['prizes'][0]['label']);
+        $this->assertSame(400.0, (float) $updated['prizes'][0]['amount']);
+        $this->assertSame('USD', $updated['prizes'][0]['currency']);
+        $this->assertSame('Medallas', $updated['prizes'][1]['label']);
+        $this->assertSame('Fútbol', $updated['sport'], 'El deporte sigue bloqueado con el torneo abierto');
+        $this->assertSame('liga', $updated['format'], 'El formato sigue bloqueado con el torneo abierto');
+        $this->assertSame(6, (int) $updated['max_participants'], 'El cupo sigue bloqueado con el torneo abierto');
+
+        // Reemplazo total: guardar sin premios los elimina.
+        $sinPremios = self::$tournaments->update($organizer, $id, ['prizes' => []]);
+        $this->assertCount(0, $sinPremios['prizes']);
+
+        // Montos en texto libre: se parsean a decimal; sin número → 400 claro.
+        $conSimbolo = self::$tournaments->update($organizer, $id, [
+            'prizes' => [
+                ['position' => 1, 'amount' => '500€', 'label' => 'Trofeo', 'currency' => 'EUR'],
+                ['position' => 2, 'amount' => '1.200,50', 'label' => 'Medallas'],
+            ],
+        ]);
+        $this->assertSame(500.0, (float) $conSimbolo['prizes'][0]['amount']);
+        $this->assertSame(1200.5, (float) $conSimbolo['prizes'][1]['amount']);
+
+        try {
+            self::$tournaments->update($organizer, $id, [
+                'prizes' => [['position' => 1, 'amount' => 'peso uwu', 'label' => 'Trofeo']],
+            ]);
+            $this->fail('Un monto sin número debe rechazarse');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('Monto de premio inválido', $e->getMessage());
         }
     }
 

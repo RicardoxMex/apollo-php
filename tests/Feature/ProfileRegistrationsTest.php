@@ -120,8 +120,8 @@ class ProfileRegistrationsTest extends TestCase
     private function createTeam(string $name): int
     {
         $now = date('Y-m-d H:i:s');
-        self::$pdo->prepare('INSERT INTO teams (name, created_at, updated_at) VALUES (?, ?, ?)')
-            ->execute([$name, $now, $now]);
+        self::$pdo->prepare('INSERT INTO teams (name, slug, created_at, updated_at) VALUES (?, ?, ?, ?)')
+            ->execute([$name, 'equipo-' . bin2hex(random_bytes(4)), $now, $now]);
         return (int) self::$pdo->lastInsertId();
     }
 

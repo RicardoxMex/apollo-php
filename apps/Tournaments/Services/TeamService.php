@@ -35,6 +35,24 @@ class TeamService
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /**
+     * Equipos propios: activos donde el usuario es capitán (alta libre, sin
+     * torneo). Incluye `players_count` y el `slug` canónico de URL.
+     */
+    public function listMine(int $userId): array
+    {
+        $sql = 'SELECT t.*, COUNT(tp.player_id) AS players_count
+                FROM teams t
+                JOIN team_captains tc ON tc.team_id = t.id AND tc.user_id = ?
+                LEFT JOIN team_players tp ON tp.team_id = t.id
+                WHERE t.deleted_at IS NULL
+                GROUP BY t.id ORDER BY t.name ASC';
+
+        $stmt = DatabaseManager::getConnection()->prepare($sql);
+        $stmt->execute([$userId]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     public function show(int $id): ?array
     {
         $team = $this->teams->find($id);
@@ -42,9 +60,21 @@ class TeamService
             return null;
         }
 
+        // Backfill: los equipos creados antes de la columna `slug` reciben uno
+        // al leerse (idempotente; si otro proceso lo asignó, se relee).
+        if (empty($team['slug'])) {
+            $slug = $this->slugUnico(DatabaseManager::getConnection(), (string) $team['name'], $id);
+            try {
+                $this->teams->update($id, ['slug' => $slug]);
+                $team['slug'] = $slug;
+            } catch (\Throwable) {
+                $team['slug'] = $this->teams->find($id)['slug'] ?? $slug;
+            }
+        }
+
         $pdo = DatabaseManager::getConnection();
 
-        $stmt = $pdo->prepare('SELECT u.id, u.email, u.first_name, u.last_name, u.username FROM team_captains tc JOIN users u ON u.id = tc.user_id WHERE tc.team_id = ?');
+        $stmt = $pdo->prepare('SELECT u.id, u.email, u.phone, u.first_name, u.last_name, u.username FROM team_captains tc JOIN users u ON u.id = tc.user_id WHERE tc.team_id = ?');
         $stmt->execute([$id]);
         $captains = $stmt->fetchAll(PDO::FETCH_ASSOC);
         foreach ($captains as &$c) {
@@ -53,7 +83,7 @@ class TeamService
         }
         $team['captains'] = $captains;
 
-        $stmt = $pdo->prepare('SELECT p.id, p.name, p.jersey_number AS player_jersey_number, tp.jersey_number AS team_jersey_number, tp.joined_at, tp.left_at
+        $stmt = $pdo->prepare('SELECT p.id, p.name, p.jersey_number AS player_jersey_number, tp.jersey_number AS team_jersey_number, tp.position, tp.is_starter, tp.is_captain, tp.joined_at, tp.left_at
                                FROM team_players tp JOIN players p ON p.id = tp.player_id WHERE tp.team_id = ?');
         $stmt->execute([$id]);
         $team['players'] = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -74,16 +104,27 @@ class TeamService
 
         $pdo = DatabaseManager::getConnection();
 
+        // Datos del representante: recortados; vacío = sin dato (NULL)
+        $ownerName = trim((string) ($data['owner_name'] ?? ''));
+        $ownerEmail = trim((string) ($data['owner_email'] ?? ''));
+        $ownerPhone = trim((string) ($data['owner_phone'] ?? ''));
+
         $pdo->beginTransaction();
         try {
             $id = $this->teams->create([
                 'name' => $name,
+                // Slug canónico para URLs (generado en servidor, único global).
+                'slug' => $this->slugUnico($pdo, $name),
                 'contact' => $data['contact'] ?? null,
+                'owner_name' => $ownerName !== '' ? $ownerName : null,
+                'owner_email' => $ownerEmail !== '' ? $ownerEmail : null,
+                'owner_phone' => $ownerPhone !== '' ? $ownerPhone : null,
                 'image' => $data['image'] ?? null,
             ]);
 
-            // Captains: if none specified, the creator captains the team
-            $captains = !empty($data['captains']) && is_array($data['captains'])
+            // Captains: un array explícito manda, incluso vacío (alta del
+            // organizador SIN dueño); sin `captains`, el creador capitanea.
+            $captains = (array_key_exists('captains', $data) && is_array($data['captains']))
                 ? array_map('intval', $data['captains'])
                 : [$actorId];
             foreach (array_unique($captains) as $userId) {
@@ -98,7 +139,7 @@ class TeamService
             }
 
             if (!empty($data['players']) && is_array($data['players'])) {
-                $this->syncPlayers($pdo, (int) $id, $data['players']);
+                $this->syncPlayers($pdo, (int) $id, $data['players'], $actorId);
             }
 
             $pdo->commit();
@@ -126,8 +167,9 @@ class TeamService
 
     /**
      * Ownership de un equipo (R-PERIM-02): capitán del equipo, u organizador
-     * de algún torneo donde el equipo está inscrito o participa. El admin se
-     * resuelve en el controlador.
+     * de algún torneo donde el equipo tiene una inscripción ACEPTADA (o fila
+     * de participante). Una solicitud pending/rejected/cancelled no concede
+     * gestión (SEC-01). El admin se resuelve en el controlador.
      */
     public function canManage(int $teamId, int $userId): bool
     {
@@ -141,7 +183,7 @@ class TeamService
                AND t.deleted_at IS NULL
                AND (
                     EXISTS (SELECT 1 FROM tournament_registrations r
-                            WHERE r.tournament_id = t.id AND r.team_id = ?)
+                            WHERE r.tournament_id = t.id AND r.team_id = ? AND r.status = \'accepted\')
                     OR EXISTS (SELECT 1 FROM tournament_participants p
                                WHERE p.tournament_id = t.id AND p.team_id = ?)
                )
@@ -162,14 +204,26 @@ class TeamService
         $pdo = DatabaseManager::getConnection();
         $pdo->beginTransaction();
         try {
-            $this->teams->update($id, array_filter([
+            $fields = array_filter([
                 'name' => $data['name'] ?? null,
                 'contact' => $data['contact'] ?? null,
+                'owner_name' => $data['owner_name'] ?? null,
+                'owner_email' => $data['owner_email'] ?? null,
+                'owner_phone' => $data['owner_phone'] ?? null,
                 'image' => $data['image'] ?? null,
-            ], fn($v) => $v !== null));
+            ], fn($v) => $v !== null);
+            // El slug es un permalink estable: no cambia al renombrar. Solo se
+            // genera si falta (equipos previos a la columna o inserts directos).
+            if (empty($team['slug'])) {
+                $fields['slug'] = $this->slugUnico($pdo, (string) ($fields['name'] ?? $team['name']), $id);
+            }
+            // Sin campos de equipo (p. ej. PUT solo de plantilla) no hay UPDATE
+            if ($fields !== []) {
+                $this->teams->update($id, $fields);
+            }
 
             if (isset($data['players']) && is_array($data['players'])) {
-                $this->syncPlayers($pdo, $id, $data['players']);
+                $this->syncPlayers($pdo, $id, $data['players'], $actorId);
             }
 
             $pdo->commit();
@@ -195,16 +249,96 @@ class TeamService
     }
 
     /**
+     * Slug base libre de la tabla `teams`: si el nombre ya tiene slug (otro
+     * equipo), lo desambigua con sufijo corto (-id en actualización, hex
+     * aleatorio de 6 chars en creación). Máx. 90 + sufijo ≤ 100 (columna).
+     */
+    private function slugUnico(PDO $pdo, string $name, ?int $exceptId = null): string
+    {
+        $base = mb_substr(Slugs::from($name, 'equipo'), 0, 90);
+        $stmt = $pdo->prepare('SELECT COUNT(*) FROM teams WHERE slug = ?' . ($exceptId !== null ? ' AND id <> ?' : ''));
+        $params = [$base];
+        if ($exceptId !== null) {
+            $params[] = $exceptId;
+        }
+        $stmt->execute($params);
+        if ((int) $stmt->fetchColumn() === 0) {
+            return $base;
+        }
+        if ($exceptId !== null) {
+            return $base . '-' . $exceptId;
+        }
+        return $base . '-' . strtolower(substr(bin2hex(random_bytes(3)), 0, 6));
+    }
+
+    /**
+     * ¿Puede el actor vincular este jugador a la plantilla? Dueño = actor,
+     * jugador sin dueño (alta del organizador/legado), o jugador ya vinculado
+     * a este equipo o a un equipo que el actor capitanea (edición legítima).
+     */
+    private function puedeVincularJugador(PDO $pdo, int $actorId, int $teamId, int $playerId): bool
+    {
+        $stmt = $pdo->prepare('SELECT user_id FROM players WHERE id = ?');
+        $stmt->execute([$playerId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            return false; // jugador inexistente: no se vincula
+        }
+
+        $owner = $row['user_id'];
+        if ($owner === null || (int) $owner === $actorId) {
+            return true;
+        }
+
+        $stmt = $pdo->prepare(
+            'SELECT 1 FROM team_players tp
+             JOIN team_captains tc ON tc.team_id = tp.team_id AND tc.user_id = ?
+             WHERE tp.player_id = ? LIMIT 1'
+        );
+        $stmt->execute([$actorId, $playerId]);
+        if ($stmt->fetchColumn()) {
+            return true;
+        }
+
+        $stmt = $pdo->prepare('SELECT 1 FROM team_players WHERE team_id = ? AND player_id = ? LIMIT 1');
+        $stmt->execute([$teamId, $playerId]);
+        return (bool) $stmt->fetchColumn();
+    }
+
+    /**
      * Inserts players (creating them if needed) and syncs team_players.
      * Existing players in the team that are not in the list are retired (left_at).
+     *
+     * SEC-01: vincular un `player_id` existente exige propiedad (dueño = actor,
+     * jugador sin dueño, o ya vinculado a un equipo que el actor gestiona);
+     * así un capitán no puede reclamar jugadores ajenos para obtener su gestión.
      */
-    private function syncPlayers(PDO $pdo, int $teamId, array $players): void
+    private function syncPlayers(PDO $pdo, int $teamId, array $players, int $actorId): void
     {
         $inscribedIds = [];
+        $captainAssigned = false; // Un solo capitán de escuadra: gana el primero de la lista
         foreach ($players as $p) {
             $playerId = (int) ($p['player_id'] ?? 0);
             $name = trim($p['name'] ?? '');
             $jerseyNumber = $p['jersey_number'] ?? null;
+
+            // Puesto: texto recortado, vacío/ausente = sin definir (NULL), máx. 40
+            $position = mb_substr(trim((string) ($p['position'] ?? '')), 0, 40);
+            $position = $position !== '' ? $position : null;
+
+            // Titular: true/false/1/0/"1"/"0"; ausente/null = sin definir (NULL)
+            $isStarter = null;
+            if (array_key_exists('is_starter', $p) && $p['is_starter'] !== null) {
+                $validated = filter_var($p['is_starter'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                $isStarter = $validated === null ? null : (int) $validated;
+            }
+
+            // Capitán de escuadra: mismo criterio que titular
+            $isCaptain = null;
+            if (array_key_exists('is_captain', $p) && $p['is_captain'] !== null) {
+                $validated = filter_var($p['is_captain'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                $isCaptain = $validated === null ? null : (int) $validated;
+            }
 
             if ($playerId === 0 && $name !== '') {
                 $pdo->prepare('INSERT INTO players (name, jersey_number, created_at, updated_at) VALUES (?, ?, ?, ?)')
@@ -215,10 +349,28 @@ class TeamService
                 continue;
             }
 
-            $pdo->prepare('INSERT INTO team_players (team_id, player_id, jersey_number, joined_at)
-                           VALUES (?, ?, ?, ?)
-                           ON DUPLICATE KEY UPDATE jersey_number = VALUES(jersey_number), left_at = NULL')
-                ->execute([$teamId, $playerId, $jerseyNumber, date('Y-m-d H:i:s')]);
+            if (!$this->puedeVincularJugador($pdo, $actorId, $teamId, $playerId)) {
+                throw new \RuntimeException('Solo puedes vincular jugadores que gestionas', 403);
+            }
+
+            // Normaliza a un único capitán: el primer valor verdadero queda 1, el resto 0
+            if ($isCaptain === 1) {
+                $isCaptain = $captainAssigned ? 0 : 1;
+                $captainAssigned = true;
+            }
+
+            // Upsert portable: ON DUPLICATE KEY UPDATE es sintaxis MySQL-only
+            $exists = $pdo->prepare('SELECT 1 FROM team_players WHERE team_id = ? AND player_id = ? LIMIT 1');
+            $exists->execute([$teamId, $playerId]);
+            if ($exists->fetchColumn()) {
+                $pdo->prepare('UPDATE team_players SET jersey_number = ?, position = ?, is_starter = ?, is_captain = ?, left_at = NULL
+                               WHERE team_id = ? AND player_id = ?')
+                    ->execute([$jerseyNumber, $position, $isStarter, $isCaptain, $teamId, $playerId]);
+            } else {
+                $pdo->prepare('INSERT INTO team_players (team_id, player_id, jersey_number, position, is_starter, is_captain, joined_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?)')
+                    ->execute([$teamId, $playerId, $jerseyNumber, $position, $isStarter, $isCaptain, date('Y-m-d H:i:s')]);
+            }
             $inscribedIds[] = $playerId;
         }
 

@@ -44,8 +44,8 @@ class RegistrationFlowTest extends SqliteTestCase
 
     private function createTeam(string $name): int
     {
-        $stmt = self::$pdo->prepare('INSERT INTO teams (name, created_at, updated_at) VALUES (?, ?, ?)');
-        $stmt->execute([$name, date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
+        $stmt = self::$pdo->prepare('INSERT INTO teams (name, slug, created_at, updated_at) VALUES (?, ?, ?, ?)');
+        $stmt->execute([$name, 'equipo-' . bin2hex(random_bytes(4)), date('Y-m-d H:i:s'), date('Y-m-d H:i:s')]);
         return (int) self::$pdo->lastInsertId();
     }
 
@@ -323,7 +323,6 @@ class RegistrationFlowTest extends SqliteTestCase
     public function test_linked_player_cancels_own_pending_registration(): void
     {
         $organizer = $this->createUser('org_reg6', 'org.reg6@test.local');
-        $applicant = $this->createUser('app_reg6', 'app.reg6@test.local');
         $playerUser = $this->createUser('ply_reg6', 'ply.reg6@test.local');
         $playerId = $this->createPlayer($playerUser, 'Jugador Vinculado');
 
@@ -335,7 +334,9 @@ class RegistrationFlowTest extends SqliteTestCase
         $tournamentId = (int) $tournament['id'];
         self::$tournaments->transition($organizer, $tournamentId, 'publish');
 
-        $r = self::$registrations->apply($applicant, $tournamentId, ['player_id' => $playerId]);
+        // SEC-01: solo el dueño del jugador (o un jugador sin dueño) puede
+        // inscribirlo; el propio jugador vinculado crea su pending.
+        $r = self::$registrations->apply($playerUser, $tournamentId, ['player_id' => $playerId]);
         $this->assertSame('pending', $r['status']);
 
         // El jugador vinculado (players.user_id) cancela su propia pending.
@@ -370,7 +371,6 @@ class RegistrationFlowTest extends SqliteTestCase
     public function test_linked_player_cannot_cancel_accepted_registration(): void
     {
         $organizer = $this->createUser('org_reg8', 'org.reg8@test.local');
-        $applicant = $this->createUser('app_reg8', 'app.reg8@test.local');
         $playerUser = $this->createUser('ply_reg8', 'ply.reg8@test.local');
         $playerId = $this->createPlayer($playerUser, 'Jugador Aceptado');
 
@@ -382,7 +382,8 @@ class RegistrationFlowTest extends SqliteTestCase
         $tournamentId = (int) $tournament['id'];
         self::$tournaments->transition($organizer, $tournamentId, 'publish');
 
-        $r = self::$registrations->apply($applicant, $tournamentId, ['player_id' => $playerId]);
+        // SEC-01: el propio jugador vinculado crea su inscripción.
+        $r = self::$registrations->apply($playerUser, $tournamentId, ['player_id' => $playerId]);
         self::$registrations->decide($organizer, $tournamentId, (int) $r['id'], ['action' => 'accepted']);
 
         try {
@@ -394,5 +395,31 @@ class RegistrationFlowTest extends SqliteTestCase
 
         $this->assertSame('accepted', $this->registrationRow((int) $r['id'])['status']);
         $this->assertSame(1, $this->participantCount($tournamentId));
+    }
+
+    public function test_unrelated_user_cannot_register_someone_elses_team(): void
+    {
+        $organizer = $this->createUser('org_reg9', 'org.reg9@test.local');
+        $dueno = $this->createUser('dueno_reg9', 'dueno.reg9@test.local');
+        $applicant = $this->createUser('app_reg9', 'app.reg9@test.local');
+        $teamId = $this->createTeam('Con Capitán FC');
+        self::$pdo->prepare('INSERT INTO team_captains (team_id, user_id) VALUES (?, ?)')
+            ->execute([$teamId, $dueno]);
+
+        $tournament = $this->createTournament($organizer, ['title' => 'Copa Capitanía', 'max_participants' => 4]);
+        $tournamentId = (int) $tournament['id'];
+        self::$tournaments->transition($organizer, $tournamentId, 'publish');
+
+        // Un tercero no puede inscribir un equipo con capitán ajeno.
+        try {
+            self::$registrations->apply($applicant, $tournamentId, ['team_id' => $teamId]);
+            $this->fail('No se puede inscribir un equipo que no se gestiona');
+        } catch (\RuntimeException $e) {
+            $this->assertSame(403, $e->getCode());
+        }
+
+        // El capitán del equipo sí puede inscribirlo.
+        $r = self::$registrations->apply($dueno, $tournamentId, ['team_id' => $teamId]);
+        $this->assertSame('pending', $r['status']);
     }
 }

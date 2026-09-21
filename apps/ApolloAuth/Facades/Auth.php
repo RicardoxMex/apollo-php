@@ -10,17 +10,18 @@ use Apps\ApolloAuth\Services\AuthService;
  */
 class Auth
 {
-    private static ?AuthService $instance = null;
-
     /**
-     * Get AuthService instance
+     * Resuelve el AuthService del contenedor de la app actual.
+     *
+     * Sin caché estática: el provider lo registra como singleton POR
+     * contenedor; cachearlo en una estática filtraba estado entre apps del
+     * mismo proceso (p. ej. entre clases de test), rompiendo refresh/logout
+     * (el middleware autenticaba en una instancia y la fachada operaba sobre
+     * otra con usuario/token obsoletos).
      */
     private static function getInstance(): AuthService
     {
-        if (self::$instance === null) {
-            self::$instance = app(AuthService::class);
-        }
-        return self::$instance;
+        return app(AuthService::class);
     }
 
     /**

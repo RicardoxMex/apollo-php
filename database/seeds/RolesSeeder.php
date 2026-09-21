@@ -75,6 +75,17 @@ class RolesSeeder
             echo "✅ Usuario admin creado\n";
             echo "Admin credentials: admin@apollo.local / admin123\n";
         } else {
+            // DBs previas al gate de email: el admin quedaba sin verificar y no
+            // podía publicar/iniciar torneos (F-B05-3). Verificación idempotente.
+            if (empty($existingAdmin->email_verified_at)) {
+                $existingAdmin->email_verified_at = now();
+                $existingAdmin->save();
+                echo "✅ Email del admin existente verificado\n";
+            }
+            if (!$existingAdmin->hasRole('admin')) {
+                $existingAdmin->assignRole('admin');
+                echo "✅ Rol admin asegurado\n";
+            }
             echo "⚠️  Usuario admin ya existe\n";
         }
 

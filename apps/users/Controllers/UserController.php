@@ -74,9 +74,9 @@ class UserController extends Controller
                 ...$users  // Spread operator para incluir data y meta directamente
             ]);
         } catch (\Throwable $e) {
+            error_log('Users index failed: ' . $e->getMessage());
             return $this->json([
-                'error' => 'Failed to retrieve users',
-                'message' => $e->getMessage()
+                'error' => 'Failed to retrieve users'
             ], 500);
         }
     }
@@ -97,9 +97,9 @@ class UserController extends Controller
                 'data' => $this->safeUser($user)
             ]);
         } catch (\Throwable $e) {
+            error_log('Users show failed: ' . $e->getMessage());
             return $this->json([
-                'error' => 'Failed to retrieve user',
-                'message' => $e->getMessage()
+                'error' => 'Failed to retrieve user'
             ], 500);
         }
     }
@@ -108,11 +108,13 @@ class UserController extends Controller
     {
         try {
             $data = $this->validate($this->request->json() ?? [], [
-                'name'     => 'required|string|max:100',
-                'email'    => 'required|email|max:120',
-                'password' => 'nullable|string|min:6',
-                'role'     => 'nullable|string|max:50',
-                'status'   => 'nullable|in:active,inactive,suspended',
+                'username'   => 'required|string|min:3|max:50',
+                'email'      => 'required|email|max:120',
+                'password'   => 'required|string|min:6',
+                'first_name' => 'nullable|string|max:60',
+                'last_name'  => 'nullable|string|max:60',
+                'phone'      => 'nullable|string|max:30',
+                'status'     => 'nullable|in:active,inactive,suspended',
             ]);
 
             $user = $this->userService->createUser($data);
@@ -133,9 +135,9 @@ class UserController extends Controller
                 'message' => $e->getMessage()
             ], 400);
         } catch (\Throwable $e) {
+            error_log('Users store failed: ' . $e->getMessage());
             return $this->json([
-                'error' => 'Failed to create user',
-                'message' => $e->getMessage()
+                'error' => 'Failed to create user'
             ], 500);
         }
     }
@@ -144,11 +146,13 @@ class UserController extends Controller
     {
         try {
             $data = $this->validate($this->request->json() ?? [], [
-                'name'     => 'sometimes|string|max:100',
-                'email'    => 'sometimes|email|max:120',
-                'password' => 'sometimes|nullable|string|min:6',
-                'role'     => 'sometimes|string|max:50',
-                'status'   => 'sometimes|in:active,inactive,suspended',
+                'username'   => 'sometimes|string|min:3|max:50',
+                'email'      => 'sometimes|email|max:120',
+                'password'   => 'sometimes|nullable|string|min:6',
+                'first_name' => 'sometimes|nullable|string|max:60',
+                'last_name'  => 'sometimes|nullable|string|max:60',
+                'phone'      => 'sometimes|nullable|string|max:30',
+                'status'     => 'sometimes|in:active,inactive,suspended',
             ]);
 
             $user = $this->userService->updateUser((int) $id, $data);
@@ -175,9 +179,9 @@ class UserController extends Controller
                 'message' => $e->getMessage()
             ], 400);
         } catch (\Throwable $e) {
+            error_log('Users update failed: ' . $e->getMessage());
             return $this->json([
-                'error' => 'Failed to update user',
-                'message' => $e->getMessage()
+                'error' => 'Failed to update user'
             ], 500);
         }
     }
@@ -198,9 +202,9 @@ class UserController extends Controller
                 'message' => 'User deleted successfully'
             ]);
         } catch (\Throwable $e) {
+            error_log('Users destroy failed: ' . $e->getMessage());
             return $this->json([
-                'error' => 'Failed to delete user',
-                'message' => $e->getMessage()
+                'error' => 'Failed to delete user'
             ], 500);
         }
     }
