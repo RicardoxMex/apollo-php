@@ -87,7 +87,7 @@ class DrawService
             $drawId = (int) $pdo->lastInsertId();
 
             if ($type === 'bracket') {
-                $this->createBracket($pdo, $drawId, $participantIds);
+                $this->createBracket($pdo, $drawId, $participantIds, ($tournament['format'] ?? '') === 'double_elimination');
             } else {
                 $groups = $type === 'manual'
                     ? $this->validateManualGroups($pdo, $tournamentId, $participantIds, $data['groups'] ?? [])
@@ -527,6 +527,7 @@ class DrawService
                     'SELECT dm.id, dm.match_number, dm.participant_a_id, dm.participant_b_id,
                             dm.winner_participant_id, dm.status, dm.scheduled_at,
                             dm.next_match_id, dm.next_slot,
+                            dm.side, dm.next_loser_match_id, dm.next_loser_slot,
                             m.id AS match_id, m.status AS official_status
                      FROM draw_matches dm
                      LEFT JOIN matches m ON m.draw_match_id = dm.id
@@ -554,6 +555,8 @@ class DrawService
                     $e['participant_b_id'] = $e['participant_b_id'] !== null ? (int) $e['participant_b_id'] : null;
                     $e['winner_participant_id'] = $e['winner_participant_id'] !== null ? (int) $e['winner_participant_id'] : null;
                     $e['next_match_id'] = $e['next_match_id'] !== null ? (int) $e['next_match_id'] : null;
+                    $e['next_loser_match_id'] = ($e['next_loser_match_id'] ?? null) !== null ? (int) $e['next_loser_match_id'] : null;
+                    $e['side'] = $e['side'] ?? null;
                     $e['scores'] = $e['match_id'] !== null ? ($scoresByMatch[$e['match_id']] ?? []) : [];
                     $e['match_id'] = $e['match_id'] !== null ? (int) $e['match_id'] : null;
                 }
@@ -569,23 +572,55 @@ class DrawService
         return $result;
     }
 
-    private function createBracket(PDO $pdo, int $drawId, array $participantIds): void
+    private function createBracket(PDO $pdo, int $drawId, array $participantIds, bool $dobleEliminacion = false): void
     {
-        $structure = BracketGenerator::generateBracket($participantIds);
+        if ($dobleEliminacion && !TournamentRules::esBracketCompleto(count($participantIds))) {
+            throw new \RuntimeException('La doble eliminación requiere una cantidad potencia de 2 (4, 8, 16…)', 409);
+        }
+        $structure = $dobleEliminacion
+            ? BracketGenerator::generateDoubleElim($participantIds)
+            : BracketGenerator::generateBracket($participantIds);
+        if ($structure === []) {
+            throw new \RuntimeException('No se pudo generar el cuadro', 409);
+        }
 
-        // Rounds
+        // Rounds (nombre por lado: Ronda N / Perdedores Rk / Final / Gran final)
+        $sidesPorRonda = [];
+        foreach ($structure as $m) {
+            $sidesPorRonda[$m['round_number']] ??= $m['side'] ?? 'winners';
+        }
+        $tienePerdedores = in_array('losers', $sidesPorRonda, true);
+        $primeraLB = null;
+        foreach ($sidesPorRonda as $rn => $side) {
+            if ($side === 'losers') {
+                $primeraLB = $rn;
+                break;
+            }
+        }
+        $L = $primeraLB !== null ? $primeraLB - 1 : count($sidesPorRonda);
+        $maxRound = max(array_keys($sidesPorRonda));
+
         $roundIds = [];
-        $maxRound = max(array_column($structure, 'round_number'));
         $roundStmt = $pdo->prepare('INSERT INTO draw_rounds (draw_id, round_number, name) VALUES (?, ?, ?)');
         for ($r = 1; $r <= $maxRound; $r++) {
-            $roundStmt->execute([$drawId, $r, "Ronda {$r}"]);
+            $side = $sidesPorRonda[$r] ?? 'winners';
+            if ($side === 'losers') {
+                $nombre = 'Perdedores R' . ($r - $L);
+            } elseif ($side === 'final' && $tienePerdedores && $r === $maxRound) {
+                $nombre = 'Gran final';
+            } elseif ($side === 'final') {
+                $nombre = 'Final';
+            } else {
+                $nombre = "Ronda {$r}";
+            }
+            $roundStmt->execute([$drawId, $r, $nombre]);
             $roundIds[$r] = (int) $pdo->lastInsertId();
         }
 
-        // Fixtures (2 passes: insert all and then chain next_match)
+        // Fixtures (2 passes: insert all and then chain next_match/next_loser)
         $matchStmt = $pdo->prepare(
-            "INSERT INTO draw_matches (round_id, match_number, participant_a_id, participant_b_id, status, scheduled_at, next_match_id, next_slot)
-             VALUES (?, ?, ?, ?, 'pending', ?, NULL, NULL)"
+            "INSERT INTO draw_matches (round_id, match_number, participant_a_id, participant_b_id, status, scheduled_at, next_match_id, next_slot, side, next_loser_match_id, next_loser_slot)
+             VALUES (?, ?, ?, ?, 'pending', ?, NULL, NULL, ?, NULL, NULL)"
         );
         $officialStmt = $pdo->prepare(
             "INSERT INTO matches (tournament_id, draw_match_id, round_number, match_number, participant_a_id, participant_b_id, status, created_at, updated_at)
@@ -594,7 +629,7 @@ class DrawService
 
         $byId = [];
         foreach ($structure as $i => $m) {
-            $matchStmt->execute([$roundIds[$m['round_number']], $m['match_number'], $m['participant_a_id'], $m['participant_b_id'], null]);
+            $matchStmt->execute([$roundIds[$m['round_number']], $m['match_number'], $m['participant_a_id'], $m['participant_b_id'], null, $m['side'] ?? 'winners']);
             $drawMatchId = (int) $pdo->lastInsertId();
             $byId[$i] = $drawMatchId;
 
@@ -602,9 +637,23 @@ class DrawService
         }
 
         foreach ($structure as $i => $m) {
+            $sets = [];
+            $params = [];
             if ($m['next_match_index'] !== null && isset($byId[$m['next_match_index']])) {
-                $pdo->prepare('UPDATE draw_matches SET next_match_id = ?, next_slot = ? WHERE id = ?')
-                    ->execute([$byId[$m['next_match_index']], $m['next_slot'], $byId[$i]]);
+                $sets[] = 'next_match_id = ?';
+                $params[] = $byId[$m['next_match_index']];
+                $sets[] = 'next_slot = ?';
+                $params[] = $m['next_slot'];
+            }
+            if (($m['next_loser_match_index'] ?? null) !== null && isset($byId[$m['next_loser_match_index']])) {
+                $sets[] = 'next_loser_match_id = ?';
+                $params[] = $byId[$m['next_loser_match_index']];
+                $sets[] = 'next_loser_slot = ?';
+                $params[] = $m['next_loser_slot'];
+            }
+            if ($sets !== []) {
+                $params[] = $byId[$i];
+                $pdo->prepare('UPDATE draw_matches SET ' . implode(', ', $sets) . ' WHERE id = ?')->execute($params);
             }
         }
     }

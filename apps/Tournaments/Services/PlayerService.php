@@ -2,6 +2,7 @@
 
 namespace Apps\Tournaments\Services;
 
+use Apps\ApolloAuth\Models\User;
 use Apps\Tournaments\Repositories\PlayerRepository;
 use Apollo\Core\Database\Connection\DatabaseManager;
 
@@ -33,8 +34,19 @@ class PlayerService
             throw new \InvalidArgumentException('El nombre del jugador es obligatorio');
         }
 
+        // SEC-04: un usuario solo puede vincular el jugador a SU cuenta (el
+        // admin puede vincular a cualquiera). Antes se aceptaba cualquier
+        // `user_id` sin consentimiento del tercero.
+        $userId = !empty($data['user_id']) ? (int) $data['user_id'] : null;
+        if ($userId !== null && $userId !== $actorId) {
+            $actor = User::find($actorId);
+            if (!$actor || !$actor->hasAnyRole(['admin'])) {
+                throw new \RuntimeException('Solo puedes vincular el jugador a tu propia cuenta', 403);
+            }
+        }
+
         $id = $this->players->create([
-            'user_id' => !empty($data['user_id']) ? (int) $data['user_id'] : null,
+            'user_id' => $userId,
             'name' => $name,
             'jersey_number' => $data['jersey_number'] ?? null,
             'birth_date' => $data['birth_date'] ?? null,
@@ -67,7 +79,7 @@ class PlayerService
         $stmt = $pdo->prepare(
             'SELECT 1 FROM team_players tp
              JOIN team_captains tc ON tc.team_id = tp.team_id
-             WHERE tp.player_id = ? AND tc.user_id = ?
+             WHERE tp.player_id = ? AND tc.user_id = ? AND tp.left_at IS NULL
              LIMIT 1'
         );
         $stmt->execute([$playerId, $userId]);

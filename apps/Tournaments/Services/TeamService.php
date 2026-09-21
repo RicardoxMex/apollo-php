@@ -293,14 +293,14 @@ class TeamService
         $stmt = $pdo->prepare(
             'SELECT 1 FROM team_players tp
              JOIN team_captains tc ON tc.team_id = tp.team_id AND tc.user_id = ?
-             WHERE tp.player_id = ? LIMIT 1'
+             WHERE tp.player_id = ? AND tp.left_at IS NULL LIMIT 1'
         );
         $stmt->execute([$actorId, $playerId]);
         if ($stmt->fetchColumn()) {
             return true;
         }
 
-        $stmt = $pdo->prepare('SELECT 1 FROM team_players WHERE team_id = ? AND player_id = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT 1 FROM team_players WHERE team_id = ? AND player_id = ? AND left_at IS NULL LIMIT 1');
         $stmt->execute([$teamId, $playerId]);
         return (bool) $stmt->fetchColumn();
     }

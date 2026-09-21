@@ -131,6 +131,19 @@ class RegistrationService
         $now = date('Y-m-d H:i:s');
 
         if ($action === 'accepted') {
+            // SEC-03: revalidar la propiedad del participante al aceptar. Las
+            // filas `pending` históricas (previas al fix de SEC-01) no deben
+            // conceder gestión de equipos/jugadores ajenos.
+            $applicantId = (int) $registration['applicant_id'];
+            if ($registration['team_id'] !== null && !$this->puedeInscribirEquipo($applicantId, (int) $registration['team_id'])) {
+                throw new \RuntimeException('La solicitud no puede aceptarse: el solicitante no gestiona el equipo', 409);
+            }
+            if ($registration['player_id'] !== null && !$this->puedeInscribirJugador($applicantId, (int) $registration['player_id'])) {
+                throw new \RuntimeException('La solicitud no puede aceptarse: el solicitante no gestiona el jugador', 409);
+            }
+        }
+
+        if ($action === 'accepted') {
             // Aceptar es atómico: cupo + participante + estado de la solicitud.
             $pdo->beginTransaction();
             try {

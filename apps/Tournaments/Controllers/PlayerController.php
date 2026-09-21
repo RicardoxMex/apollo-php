@@ -54,6 +54,8 @@ class PlayerController extends Controller
             return $this->json(['error' => 'Validación', 'errors' => $e->errors()], 422);
         } catch (\InvalidArgumentException $e) {
             return $this->json(['error' => 'Validación', 'message' => $e->getMessage()], 400);
+        } catch (\RuntimeException $e) {
+            return $this->json(['error' => $e->getMessage()], (int) $e->getCode() ?: 403);
         } catch (\Throwable $e) {
             return $this->json(['error' => 'No se pudo crear el jugador', 'message' => $e->getMessage()], 500);
         }

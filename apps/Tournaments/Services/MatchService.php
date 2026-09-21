@@ -343,32 +343,59 @@ class MatchService
     }
 
     /**
-     * Updates the bracket fixture and advances the winner to the next match.
+     * Updates the bracket fixture and advances the winner (and, in double
+     * elimination, the loser) to the next match.
      */
     private function propagateToBracket(PDO $pdo, int $drawMatchId, string $status, ?int $winner): void
     {
         $pdo->prepare('UPDATE draw_matches SET status = ?, winner_participant_id = ? WHERE id = ?')
             ->execute([$status, $winner, $drawMatchId]);
 
-        $stmt = $pdo->prepare('SELECT next_match_id, next_slot FROM draw_matches WHERE id = ?');
+        $stmt = $pdo->prepare(
+            'SELECT participant_a_id, participant_b_id, next_match_id, next_slot,
+                    next_loser_match_id, next_loser_slot
+             FROM draw_matches WHERE id = ?'
+        );
         $stmt->execute([$drawMatchId]);
         $next = $stmt->fetch(PDO::FETCH_ASSOC);
 
-        if (!$next || $next['next_match_id'] === null || $winner === null) {
+        if (!$next) {
             return;
         }
 
-        $column = $next['next_slot'] === 'b' ? 'participant_b_id' : 'participant_a_id';
-        $pdo->prepare("UPDATE draw_matches SET {$column} = ? WHERE id = ?")
-            ->execute([$winner, $next['next_match_id']]);
+        if ($next['next_match_id'] !== null && $winner !== null) {
+            $column = $next['next_slot'] === 'b' ? 'participant_b_id' : 'participant_a_id';
+            $pdo->prepare("UPDATE draw_matches SET {$column} = ? WHERE id = ?")
+                ->execute([$winner, $next['next_match_id']]);
 
-        // The next official match also reflects the advance
-        $stmt = $pdo->prepare('SELECT id FROM matches WHERE draw_match_id = ?');
-        $stmt->execute([$next['next_match_id']]);
-        $nextOfficialId = $stmt->fetchColumn();
-        if ($nextOfficialId) {
-            $pdo->prepare("UPDATE matches SET {$column} = ? WHERE id = ?")
-                ->execute([$winner, $nextOfficialId]);
+            // The next official match also reflects the advance
+            $stmt = $pdo->prepare('SELECT id FROM matches WHERE draw_match_id = ?');
+            $stmt->execute([$next['next_match_id']]);
+            $nextOfficialId = $stmt->fetchColumn();
+            if ($nextOfficialId) {
+                $pdo->prepare("UPDATE matches SET {$column} = ? WHERE id = ?")
+                    ->execute([$winner, $nextOfficialId]);
+            }
+        }
+
+        // Doble eliminación (BRACKET-03): el perdedor cae a la llave de perdedores.
+        if ($status === 'completed' && $winner !== null && ($next['next_loser_match_id'] ?? null) !== null) {
+            $loser = (int) $next['participant_a_id'] === (int) $winner
+                ? $next['participant_b_id']
+                : $next['participant_a_id'];
+            if ($loser !== null) {
+                $col = $next['next_loser_slot'] === 'a' ? 'participant_a_id' : 'participant_b_id';
+                $pdo->prepare("UPDATE draw_matches SET {$col} = ? WHERE id = ?")
+                    ->execute([$loser, $next['next_loser_match_id']]);
+
+                $stmt = $pdo->prepare('SELECT id FROM matches WHERE draw_match_id = ?');
+                $stmt->execute([$next['next_loser_match_id']]);
+                $nextLoserOfficialId = $stmt->fetchColumn();
+                if ($nextLoserOfficialId) {
+                    $pdo->prepare("UPDATE matches SET {$col} = ? WHERE id = ?")
+                        ->execute([$loser, $nextLoserOfficialId]);
+                }
+            }
         }
     }
 }

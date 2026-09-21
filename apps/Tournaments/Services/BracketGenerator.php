@@ -75,6 +75,122 @@ class BracketGenerator
     }
 
     /**
+     * Double elimination (BRACKET-03): winners + losers (2(L-1) rounds) + grand
+     * final. Requires a power-of-two participant count (4, 8, 16...).
+     *
+     * @param array $participantIds ids of tournament_participants (order = seed)
+     * @return array{round_number:int, match_number:int, participant_a_id:int|null,
+     *               participant_b_id:int|null, side:string,
+     *               next_match_index:int|null, next_slot:string|null,
+     *               next_loser_match_index:int|null, next_loser_slot:string|null}[]
+     */
+    public static function generateDoubleElim(array $participantIds): array
+    {
+        $count = count($participantIds);
+        if ($count < 4 || ($count & ($count - 1)) !== 0) {
+            return []; // entrada inválida: el llamador decide (regla potencia de 2)
+        }
+        $L = (int) round(log($count, 2));
+        $totalLoserRounds = 2 * ($L - 1);
+
+        // Rondas: WB 1..L (la L es 'final'), LB L+1..L+2(L-1), gran final.
+        $rounds = [];
+        for ($r = 1; $r <= $L; $r++) {
+            $rounds[$r] = ['side' => $r === $L ? 'final' : 'winners', 'count' => (int) ($count / (2 ** $r))];
+        }
+        for ($k = 1; $k <= $totalLoserRounds; $k++) {
+            if ($k === 1) {
+                $c = $count / 4;
+            } elseif ($k % 2 === 0) {
+                $c = $count / (2 ** ($k / 2 + 1));
+            } else {
+                $c = $count / (2 ** (($k + 3) / 2));
+            }
+            $rounds[$L + $k] = ['side' => 'losers', 'count' => max(1, (int) round($c))];
+        }
+        $gfRound = $L + $totalLoserRounds + 1;
+        $rounds[$gfRound] = ['side' => 'final', 'count' => 1];
+
+        // Índices globales (orden plano: WB, LB, GF).
+        $base = [];
+        $flat = [];
+        $index = 0;
+        foreach ($rounds as $rn => $info) {
+            $base[$rn] = $index;
+            for ($i = 0; $i < $info['count']; $i++) {
+                $flat[$index] = ['round_number' => $rn, 'match_number' => $i + 1, 'side' => $info['side'], 'position' => $i];
+                $index++;
+            }
+        }
+
+        $line = array_values($participantIds);
+        $entries = [];
+        foreach ($flat as $idx => $f) {
+            $rn = $f['round_number'];
+            $i = $f['position'];
+            $side = $f['side'];
+            $a = null;
+            $b = null;
+            if ($rn === 1) {
+                $a = $line[$i * 2] ?? null;
+                $b = $line[$i * 2 + 1] ?? null;
+            }
+            $entry = [
+                'round_number' => $rn,
+                'match_number' => $f['match_number'],
+                'participant_a_id' => $a,
+                'participant_b_id' => $b,
+                'side' => $side,
+                'next_match_index' => null,
+                'next_slot' => null,
+                'next_loser_match_index' => null,
+                'next_loser_slot' => null,
+            ];
+
+            if ($side === 'winners') {
+                // Ganador → siguiente ronda WB (paridad i).
+                $entry['next_match_index'] = $base[$rn + 1] + intdiv($i, 2);
+                $entry['next_slot'] = $i % 2 === 0 ? 'a' : 'b';
+                if ($rn === 1) {
+                    // Perdedores de WB R1 → LB R1 emparejados (paridad i).
+                    $entry['next_loser_match_index'] = $base[$L + 1] + intdiv($i, 2);
+                    $entry['next_loser_slot'] = $i % 2 === 0 ? 'a' : 'b';
+                } else {
+                    // Perdedor de WB r → ronda LB 2(r-1), mismo índice, slot b.
+                    $k = 2 * ($rn - 1);
+                    $entry['next_loser_match_index'] = $base[$L + $k] + $i;
+                    $entry['next_loser_slot'] = 'b';
+                }
+            } elseif ($side === 'final' && $rn === $L) {
+                // Final de ganadores: campeón → GF (slot b); perdedor → última LB.
+                $entry['next_match_index'] = $base[$gfRound];
+                $entry['next_slot'] = 'b';
+                $entry['next_loser_match_index'] = $base[$L + $totalLoserRounds];
+                $entry['next_loser_slot'] = 'b';
+            } elseif ($side === 'losers') {
+                $k = $rn - $L;
+                if ($k === $totalLoserRounds) {
+                    // Campeón de perdedores → GF (slot a).
+                    $entry['next_match_index'] = $base[$gfRound];
+                    $entry['next_slot'] = 'a';
+                } elseif ($k % 2 === 0) {
+                    // Consolidación: floor(i/2) con paridad.
+                    $entry['next_match_index'] = $base[$rn + 1] + intdiv($i, 2);
+                    $entry['next_slot'] = $i % 2 === 0 ? 'a' : 'b';
+                } else {
+                    // Ronda de caída: mismo índice, el ganador LB entra por slot a.
+                    $entry['next_match_index'] = $base[$rn + 1] + $i;
+                    $entry['next_slot'] = 'a';
+                }
+            }
+
+            $entries[$idx] = $entry;
+        }
+
+        return $entries;
+    }
+
+    /**
      * Distributes participants into balanced groups.
      *
      * @return array{name:string, position:int, participant_ids:int[]}[]

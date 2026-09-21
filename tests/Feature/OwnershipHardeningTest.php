@@ -149,7 +149,7 @@ class OwnershipHardeningTest extends TestCase
         return (int) $body['data']['id'];
     }
 
-    private function insertRegistration(int $tournamentId, ?int $teamId, ?int $playerId, int $applicantId, string $status): void
+    private function insertRegistration(int $tournamentId, ?int $teamId, ?int $playerId, int $applicantId, string $status): int
     {
         $now = date('Y-m-d H:i:s');
         $stmt = self::$pdo->prepare(
@@ -157,6 +157,7 @@ class OwnershipHardeningTest extends TestCase
              VALUES (?, ?, ?, ?, ?, NULL, ?, ?)'
         );
         $stmt->execute([$tournamentId, $teamId, $playerId, $applicantId, $status, $now, $now]);
+        return (int) self::$pdo->lastInsertId();
     }
 
     private function insertPlayer(?int $userId, string $name): int
@@ -171,6 +172,90 @@ class OwnershipHardeningTest extends TestCase
     private function openTournament(int $id): void
     {
         self::$pdo->prepare('UPDATE tournaments SET status = ? WHERE id = ?')->execute(['open', $id]);
+    }
+
+    private function adminToken(): string
+    {
+        [, $body] = $this->dispatchJson('POST', '/api/auth/login', [
+            'email' => 'admin@apollo.local',
+            'password' => 'admin123',
+        ]);
+        return (string) $body['data']['token'];
+    }
+
+    public function test_decide_revalidates_ownership_of_legacy_rows(): void
+    {
+        [$tokenA, $idA] = $this->userA();
+        [$tokenB, $idB] = $this->userB();
+
+        // Legacy: fila pending con jugador ajeno insertada directamente.
+        $playerA = $this->insertPlayer($idA, 'Legacy jugador ' . self::$seq);
+        $torneoB = $this->createTournament($tokenB, 'Legacy individual ' . self::$seq, ['is_individual' => true]);
+        $rid = $this->insertRegistration($torneoB, null, $playerA, $idB, 'pending');
+
+        [$status, $body] = $this->dispatchJson('POST', "/api/tournaments/{$torneoB}/registrations/{$rid}/decide", ['action' => 'accepted'], $tokenB);
+        $this->assertSame(409, $status, 'legacy con jugador ajeno no se acepta: ' . json_encode($body));
+        $stmt = self::$pdo->prepare('SELECT COUNT(*) FROM tournament_participants WHERE tournament_id = ?');
+        $stmt->execute([$torneoB]);
+        $this->assertSame(0, (int) $stmt->fetchColumn(), 'sin participante creado');
+
+        // Equipo con capitán ajeno (legacy) → 409.
+        $teamA = $this->createTeam($tokenA, 'Legacy equipo ' . self::$seq);
+        $torneoC = $this->createTournament($tokenB, 'Legacy equipos ' . self::$seq);
+        $rid2 = $this->insertRegistration($torneoC, $teamA, null, $idB, 'pending');
+        [$status] = $this->dispatchJson('POST', "/api/tournaments/{$torneoC}/registrations/{$rid2}/decide", ['action' => 'accepted'], $tokenB);
+        $this->assertSame(409, $status, 'legacy con equipo ajeno no se acepta');
+
+        // Legítimo: equipo sin dueño → se acepta.
+        $teamSinDueno = $this->createTeam($tokenA, 'Legacy sin dueno ' . self::$seq, ['captains' => []]);
+        $torneoD = $this->createTournament($tokenB, 'Legacy unowned ' . self::$seq);
+        $rid3 = $this->insertRegistration($torneoD, $teamSinDueno, null, $idB, 'pending');
+        [$status] = $this->dispatchJson('POST', "/api/tournaments/{$torneoD}/registrations/{$rid3}/decide", ['action' => 'accepted'], $tokenB);
+        $this->assertSame(200, $status, 'equipo sin dueño se acepta');
+    }
+
+    public function test_player_create_cannot_link_foreign_user(): void
+    {
+        [, $idA] = $this->userA();
+        [$tokenB, $idB] = $this->userB();
+
+        [$status, $body] = $this->dispatchJson('POST', '/api/players', [
+            'name' => 'Vinculo ajeno ' . self::$seq,
+            'user_id' => $idA,
+        ], $tokenB);
+        $this->assertSame(403, $status, 'no puede vincular a otra cuenta: ' . json_encode($body));
+
+        [$status] = $this->dispatchJson('POST', '/api/players', [
+            'name' => 'Vinculo propio ' . self::$seq,
+            'user_id' => $idB,
+        ], $tokenB);
+        $this->assertSame(201, $status, 'puede vincularse a sí mismo');
+
+        [$status] = $this->dispatchJson('POST', '/api/players', [
+            'name' => 'Vinculo admin ' . self::$seq,
+            'user_id' => $idA,
+        ], $this->adminToken());
+        $this->assertSame(201, $status, 'el admin sí puede vincular a cualquiera');
+    }
+
+    public function test_retired_link_does_not_grant_management(): void
+    {
+        [$tokenA] = $this->userA();
+        [, $idB] = $this->userB();
+
+        $playerB = $this->insertPlayer($idB, 'Retirado ' . self::$seq);
+        $equipoA = $this->createTeam($tokenA, 'Equipo retiro ' . self::$seq);
+        $now = date('Y-m-d H:i:s');
+        self::$pdo->prepare('INSERT INTO team_players (team_id, player_id, joined_at) VALUES (?, ?, ?)')
+            ->execute([$equipoA, $playerB, $now]);
+
+        [$status] = $this->dispatchJson('PUT', "/api/players/{$playerB}", ['name' => 'Activo ' . self::$seq], $tokenA);
+        $this->assertSame(200, $status, 'un vínculo activo concede gestión');
+
+        self::$pdo->prepare('UPDATE team_players SET left_at = ? WHERE team_id = ? AND player_id = ?')
+            ->execute([$now, $equipoA, $playerB]);
+        [$status] = $this->dispatchJson('PUT', "/api/players/{$playerB}", ['name' => 'Retirado ' . self::$seq], $tokenA);
+        $this->assertSame(403, $status, 'un vínculo retirado no concede gestión');
     }
 
     public function test_organizer_cannot_register_captain_owned_team(): void

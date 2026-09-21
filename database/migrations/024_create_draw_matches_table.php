@@ -18,6 +18,10 @@ return new class extends Migration
             $table->timestamp('scheduled_at')->nullable();
             $table->foreignId('next_match_id')->nullable()->constrained('draw_matches')->onDelete('set null');
             $table->enum('next_slot', ['a', 'b'])->nullable();
+            // Doble eliminación (BRACKET-03): lado del cuadro y destino del perdedor.
+            $table->enum('side', ['winners', 'losers', 'final'])->nullable();
+            $table->foreignId('next_loser_match_id')->nullable()->constrained('draw_matches')->onDelete('set null');
+            $table->enum('next_loser_slot', ['a', 'b'])->nullable();
 
             $table->index(['round_id', 'match_number']);
         });
