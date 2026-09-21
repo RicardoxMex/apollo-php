@@ -166,8 +166,8 @@ class TournamentRules
      * Editable fields depending on the state (mirror of lib/edicion.ts):
      * - draft: all
      * - open: structural fields locked (sport, format, max_participants,
-     *          players_per_team, is_individual); prizes stay editable
-     *          (rewards do not affect registrations or the draw)
+     *          players_per_team, is_individual); roster limits and prizes stay
+     *          editable (they do not change the draw, only squad sizes)
      * - live/finished: no editing
      */
     public static function editableFields(string $status): array
@@ -180,7 +180,7 @@ class TournamentRules
             return [
                 'title', 'description', 'location', 'image', 'start_date', 'end_date',
                 'registration_deadline', 'registration_fee', 'currency', 'visibility',
-                'minimum_age', 'rules', 'max_substitutes', 'season_id',
+                'minimum_age', 'rules', 'max_substitutes', 'squad_size', 'season_id',
                 'prizes',
             ];
         }
@@ -189,9 +189,36 @@ class TournamentRules
             'title', 'sport', 'description', 'location', 'is_online', 'image', 'status',
             'format', 'max_participants', 'clasificados_eliminacion', 'ida_vuelta', 'is_individual', 'start_date', 'end_date',
             'registration_deadline', 'registration_fee', 'currency', 'visibility',
-            'minimum_age', 'rules', 'max_substitutes', 'players_per_team', 'season_id',
+            'minimum_age', 'rules', 'max_substitutes', 'players_per_team', 'squad_size', 'season_id',
             'stats', 'prizes',
         ];
+    }
+
+    /**
+     * Cupos de plantilla consistentes: el tamaño de escuadra debe poder alojar
+     * a los titulares en cancha y a los suplentes (null = sin límite).
+     * Espejo de la validación cruzada del wizard (lib/creacion-validation.ts).
+     */
+    public static function validateSquadSizes(
+        ?int $playersPerTeam,
+        ?int $squadSize,
+        int $maxSubstitutes
+    ): void {
+        if ($squadSize === null) {
+            return;
+        }
+
+        if ($playersPerTeam !== null && $squadSize < $playersPerTeam) {
+            throw new \InvalidArgumentException(
+                'El tamaño de escuadra no puede ser menor que los titulares en cancha'
+            );
+        }
+
+        $disponibles = $squadSize - ($playersPerTeam ?? 0);
+
+        if ($maxSubstitutes > $disponibles) {
+            throw new \InvalidArgumentException('Los suplentes no caben en el tamaño de escuadra');
+        }
     }
 
     /**

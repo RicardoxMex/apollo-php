@@ -34,6 +34,7 @@ class Tournament extends Model
         'rules',
         'max_substitutes',
         'players_per_team',
+        'squad_size',
     ];
 
     protected $casts = [
@@ -46,6 +47,7 @@ class Tournament extends Model
         'minimum_age' => 'integer',
         'max_substitutes' => 'integer',
         'players_per_team' => 'integer',
+        'squad_size' => 'integer',
     ];
 
     protected $dates = [

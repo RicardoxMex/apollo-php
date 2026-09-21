@@ -21,7 +21,7 @@ class TeamService
     {
         $sql = 'SELECT t.*, COUNT(tp.player_id) AS players_count
                 FROM teams t
-                LEFT JOIN team_players tp ON tp.team_id = t.id
+                LEFT JOIN team_players tp ON tp.team_id = t.id AND tp.left_at IS NULL
                 WHERE t.deleted_at IS NULL';
         $params = [];
         if (!empty($q)) {
@@ -44,7 +44,7 @@ class TeamService
         $sql = 'SELECT t.*, COUNT(tp.player_id) AS players_count
                 FROM teams t
                 JOIN team_captains tc ON tc.team_id = t.id AND tc.user_id = ?
-                LEFT JOIN team_players tp ON tp.team_id = t.id
+                LEFT JOIN team_players tp ON tp.team_id = t.id AND tp.left_at IS NULL
                 WHERE t.deleted_at IS NULL
                 GROUP BY t.id ORDER BY t.name ASC';
 
@@ -84,7 +84,7 @@ class TeamService
         $team['captains'] = $captains;
 
         $stmt = $pdo->prepare('SELECT p.id, p.name, p.jersey_number AS player_jersey_number, tp.jersey_number AS team_jersey_number, tp.position, tp.is_starter, tp.is_captain, tp.joined_at, tp.left_at
-                               FROM team_players tp JOIN players p ON p.id = tp.player_id WHERE tp.team_id = ?');
+                               FROM team_players tp JOIN players p ON p.id = tp.player_id WHERE tp.team_id = ? AND tp.left_at IS NULL');
         $stmt->execute([$id]);
         $team['players'] = $stmt->fetchAll(PDO::FETCH_ASSOC);
 

@@ -25,7 +25,10 @@ return new class extends Migration
             // Round-robin / liga: true = fase de todos contra todos a ida y
             // vuelta (doble ronda) antes del bracket.
             $table->boolean('ida_vuelta')->default(false);
+            // Titulares en cancha: puestos del tablero de formación de la escuadra.
             $table->integer('players_per_team')->unsigned()->nullable();
+            // Tamaño de escuadra: cupo máximo total de la plantilla (titulares + suplentes).
+            $table->integer('squad_size')->unsigned()->nullable();
             $table->boolean('is_individual')->default(false);
             $table->timestamp('start_date')->nullable();
             $table->timestamp('end_date')->nullable();

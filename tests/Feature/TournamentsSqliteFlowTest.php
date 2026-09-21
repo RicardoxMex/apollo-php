@@ -92,6 +92,7 @@ class TournamentsSqliteFlowTest extends TestCase
             'format' => 'eliminacion-directa',
             'max_participants' => 8,
             'players_per_team' => 5,
+            'squad_size' => 9,
             'visibility' => 'privado',
             'stats' => [['label' => 'Goles', 'type' => 'number']],
         ]);
@@ -99,6 +100,7 @@ class TournamentsSqliteFlowTest extends TestCase
         $this->assertSame('privado', $tournament['visibility']);
         $this->assertSame('eliminacion-directa', $tournament['format']);
         $this->assertSame(5, (int) $tournament['players_per_team']);
+        $this->assertSame(9, (int) $tournament['squad_size']);
         $this->assertCount(1, $tournament['stats']);
         $tournamentId = (int) $tournament['id'];
         $statId = (int) $tournament['stats'][0]['id'];
@@ -266,6 +268,9 @@ class TournamentsSqliteFlowTest extends TestCase
             'sport' => 'Baloncesto',      // estructural: se ignora
             'format' => 'grupos',         // estructural: se ignora
             'max_participants' => 99,     // estructural: se ignora
+            'players_per_team' => 7,      // estructural: se ignora
+            'squad_size' => 14,           // cupo de plantilla: editable al estar abierto
+            'max_substitutes' => 6,       // cupo de banquillo: editable al estar abierto
             'prizes' => [
                 ['position' => 1, 'amount' => 400, 'label' => 'Trofeo', 'currency' => 'USD'],
                 ['position' => 2, 'amount' => 150, 'label' => 'Medallas'],
@@ -280,6 +285,9 @@ class TournamentsSqliteFlowTest extends TestCase
         $this->assertSame('Fútbol', $updated['sport'], 'El deporte sigue bloqueado con el torneo abierto');
         $this->assertSame('liga', $updated['format'], 'El formato sigue bloqueado con el torneo abierto');
         $this->assertSame(6, (int) $updated['max_participants'], 'El cupo sigue bloqueado con el torneo abierto');
+        $this->assertSame(14, (int) $updated['squad_size'], 'El tamaño de escuadra se edita con el torneo abierto');
+        $this->assertSame(6, (int) $updated['max_substitutes']);
+        $this->assertNull($updated['players_per_team'], 'Los titulares en cancha siguen bloqueados con el torneo abierto');
 
         // Reemplazo total: guardar sin premios los elimina.
         $sinPremios = self::$tournaments->update($organizer, $id, ['prizes' => []]);

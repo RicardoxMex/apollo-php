@@ -202,6 +202,12 @@ class TournamentService
             throw new \InvalidArgumentException('El cuadro final debe ser completo: usa una potencia de 2 (2, 4, 8, 16\u2026) para que ning\u00fan equipo se quede sin jornada');
         }
 
+        TournamentRules::validateSquadSizes(
+            !empty($data['players_per_team']) ? (int) $data['players_per_team'] : null,
+            !empty($data['squad_size']) ? (int) $data['squad_size'] : null,
+            (int) ($data['max_substitutes'] ?? 0)
+        );
+
         $pdo = DatabaseManager::getConnection();
         $pdo->beginTransaction();
         try {
@@ -231,6 +237,7 @@ class TournamentService
                 'rules' => $data['rules'] ?? null,
                 'max_substitutes' => (int) ($data['max_substitutes'] ?? 0),
                 'players_per_team' => !empty($data['players_per_team']) ? (int) $data['players_per_team'] : null,
+                'squad_size' => !empty($data['squad_size']) ? (int) $data['squad_size'] : null,
             ]);
 
             if (array_key_exists('stats', $data) || array_key_exists('prizes', $data)) {
@@ -283,11 +290,26 @@ if ($editable === [] && $data !== []) {
             }
         }
 
+        // Cupos de plantilla: se validan sobre el estado resultante (lo enviado
+        // o lo ya guardado) para que no queden combinaciones imposibles.
+        if (array_key_exists('players_per_team', $editable) || array_key_exists('squad_size', $editable) || array_key_exists('max_substitutes', $editable)) {
+            TournamentRules::validateSquadSizes(
+                array_key_exists('players_per_team', $editable)
+                    ? (!empty($editable['players_per_team']) ? (int) $editable['players_per_team'] : null)
+                    : (!empty($tournament['players_per_team']) ? (int) $tournament['players_per_team'] : null),
+                array_key_exists('squad_size', $editable)
+                    ? (!empty($editable['squad_size']) ? (int) $editable['squad_size'] : null)
+                    : (!empty($tournament['squad_size']) ? (int) $tournament['squad_size'] : null),
+                array_key_exists('max_substitutes', $editable)
+                    ? (int) $editable['max_substitutes']
+                    : (int) $tournament['max_substitutes']
+            );
+        }
+
         // Cantidad de equipos válida por formato: solo cuando cambia la pareja
         // formato + cupo (los torneos existentes se pueden seguir editando).
         $formatoCambia = array_key_exists('format', $editable)
-            && $editable['format'] !== $tournament['format'];
-        $cupoCambia = array_key_exists('max_participants', $editable)
+            && $editable['format'] !== $tournament['format'];        $cupoCambia = array_key_exists('max_participants', $editable)
             && (int) $editable['max_participants'] !== (int) $tournament['max_participants'];
         if ($formatoCambia || $cupoCambia) {
             $formatoFinal = (string) ($editable['format'] ?? $tournament['format']);
@@ -435,6 +457,7 @@ if ($editable === [] && $data !== []) {
                 'rules' => $tournament['rules'],
                 'max_substitutes' => $tournament['max_substitutes'],
                 'players_per_team' => $tournament['players_per_team'],
+                'squad_size' => $tournament['squad_size'] ?? null,
             ]);
 
             $stmt = $pdo->prepare('SELECT * FROM tournament_prizes WHERE tournament_id = ? ORDER BY position ASC');

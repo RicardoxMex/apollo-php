@@ -21,6 +21,7 @@ class TournamentController extends Controller
         'clasificados_eliminacion' => 'nullable|integer|min:0',
         'ida_vuelta'            => 'nullable|boolean',
         'players_per_team'      => 'nullable|integer|min:1',
+        'squad_size'            => 'nullable|integer|min:1',
         'sport'                 => 'nullable|string|max:60',
         'description'           => 'nullable|string|max:2000',
         'location'              => 'nullable|string|max:255',

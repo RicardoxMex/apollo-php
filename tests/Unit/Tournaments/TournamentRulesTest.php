@@ -152,6 +152,7 @@ class TournamentRulesTest extends TestCase
         $this->assertContains('format', $draft);
         $this->assertContains('max_participants', $draft);
         $this->assertContains('players_per_team', $draft);
+        $this->assertContains('squad_size', $draft);
         $this->assertContains('clasificados_eliminacion', $draft);
         $this->assertContains('prizes', $draft);
 
@@ -160,6 +161,9 @@ class TournamentRulesTest extends TestCase
         $this->assertNotContains('format', $open);
         $this->assertNotContains('max_participants', $open);
         $this->assertNotContains('players_per_team', $open);
+        // El tamaño de escuadra no es estructural: se ajusta con el torneo abierto.
+        $this->assertContains('squad_size', $open);
+        $this->assertContains('max_substitutes', $open);
         $this->assertNotContains('clasificados_eliminacion', $open);
         $this->assertContains('title', $open);
         // Los premios no son estructurales: se pueden añadir con el torneo abierto.
@@ -170,8 +174,7 @@ class TournamentRulesTest extends TestCase
         $this->assertSame([], TournamentRules::editableFields('finished'));
     }
 
-    public function test_filter_editable_fields_discards_blocked(): void
-    {
+    public function test_filter_editable_fields_discards_blocked(): void    {
         $filtered = TournamentRules::filterEditableFields('open', [
             'title' => 'Nuevo', 'sport' => 'Fútbol', 'format' => 'grupos', 'max_participants' => 99,
             'clasificados_eliminacion' => 4,
@@ -186,6 +189,41 @@ class TournamentRulesTest extends TestCase
         $filtered = TournamentRules::filterEditableFields('draft', ['visibility' => 'publico', 'format' => 'grupos']);
         $this->assertSame('public', $filtered['visibility']);
         $this->assertSame('groups', $filtered['format']);
+    }
+
+    public function test_squad_sizes_consistency(): void
+    {
+        // Sin tamaño de escuadra no hay nada que validar.
+        TournamentRules::validateSquadSizes(11, null, 7);
+        TournamentRules::validateSquadSizes(null, null, 0);
+        $this->assertTrue(true);
+
+        // Combinaciones válidas: titulares dentro del tamaño y suplentes que caben.
+        TournamentRules::validateSquadSizes(11, 18, 7);
+        TournamentRules::validateSquadSizes(11, 18, 0);
+        TournamentRules::validateSquadSizes(null, 10, 10);
+        $this->assertTrue(true);
+
+        try {
+            TournamentRules::validateSquadSizes(11, 7, 0);
+            $this->fail('El tamaño de escuadra menor que los titulares debe rechazarse');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('titulares en cancha', $e->getMessage());
+        }
+
+        try {
+            TournamentRules::validateSquadSizes(11, 14, 5);
+            $this->fail('Los suplentes que no caben deben rechazarse');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('suplentes', $e->getMessage());
+        }
+
+        try {
+            TournamentRules::validateSquadSizes(null, 4, 5);
+            $this->fail('Los suplentes que superan el tamaño de escuadra deben rechazarse');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('suplentes', $e->getMessage());
+        }
     }
 
     public function test_validate_registration(): void

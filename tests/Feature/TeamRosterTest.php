@@ -439,4 +439,77 @@ class TeamRosterTest extends SqliteTestCase
         $this->assertSame(1, (int) $body['data'][0]['players_count']);
         $this->assertSame('mi-equipo-fc', $body['data'][0]['slug']);
     }
+
+    /**
+     * F-BUG-16: guardar la plantilla sin `player_id` (como hacía el front antes
+     * del fix) creaba jugadores nuevos en cada guardado y la plantilla se
+     * duplicaba. El GET solo debe devolver jugadores activos (left_at NULL).
+     */
+    public function test_saving_without_player_ids_does_not_duplicate_the_roster(): void
+    {
+        [$token] = $this->usuario('roster_dup', 'roster.dup@test.local');
+
+        [$status, $body] = $this->dispatchJson('POST', '/api/teams', [
+            'name' => 'Roster Duplicado FC',
+            'players' => [
+                ['name' => 'Ana Delantera', 'position' => 'Delantero (DEL)', 'is_starter' => true],
+                ['name' => 'Gari Portero', 'position' => 'Portero (POR)', 'is_starter' => true],
+            ],
+        ], $token);
+        $this->assertSame(201, $status, 'Alta previa al PUT');
+        $teamId = (int) $body['data']['id'];
+
+        [$status, $body] = $this->dispatchJson('PUT', "/api/teams/{$teamId}", [
+            'players' => [
+                ['name' => 'Ana Delantera', 'position' => 'Mediocampista (MED)', 'is_starter' => false],
+                ['name' => 'Gari Portero', 'position' => 'Portero (POR)', 'is_starter' => true],
+            ],
+        ], $token);
+        $this->assertSame(200, $status, 'PUT sin player_id');
+        $this->assertCount(2, $body['data']['players'], 'La respuesta no debe traer bajas');
+
+        [$status, $body] = $this->dispatchJson('GET', "/api/teams/{$teamId}", [], $token);
+        $this->assertSame(200, $status, 'GET del equipo');
+        $this->assertCount(2, $body['data']['players'], 'La plantilla sigue teniendo 2, no 4');
+
+        $players = $this->porNombre($body['data']['players']);
+        $this->assertEquals('Mediocampista (MED)', $players['Ana Delantera']['position']);
+        $this->assertEquals('Portero (POR)', $players['Gari Portero']['position']);
+    }
+
+    /** F-BUG-16: con `player_id` la API actualiza en sitio (los ids no cambian). */
+    public function test_update_with_player_ids_keeps_the_same_players(): void
+    {
+        [$token] = $this->usuario('roster_ids', 'roster.ids@test.local');
+
+        [$status, $body] = $this->dispatchJson('POST', '/api/teams', [
+            'name' => 'Roster Ids FC',
+            'players' => [
+                ['name' => 'Ana Delantera', 'position' => 'Delantero (DEL)', 'is_starter' => true],
+            ],
+        ], $token);
+        $this->assertSame(201, $status, 'Alta previa');
+        $teamId = (int) $body['data']['id'];
+        $playerId = (int) $body['data']['players'][0]['id'];
+
+        $jugadoresAntes = (int) self::$pdo->query('SELECT COUNT(*) FROM players')->fetchColumn();
+
+        [$status, $body] = $this->dispatchJson('PUT', "/api/teams/{$teamId}", [
+            'players' => [
+                ['player_id' => $playerId, 'name' => 'Ana Delantera', 'position' => 'Extremo (EXT)', 'is_starter' => true],
+            ],
+        ], $token);
+        $this->assertSame(200, $status, 'PUT con player_id');
+        $this->assertCount(1, $body['data']['players']);
+        $this->assertSame(
+            $playerId,
+            (int) $body['data']['players'][0]['id'],
+            'El jugador se actualiza en sitio, no se recrea'
+        );
+        $this->assertEquals('Extremo (EXT)', $body['data']['players'][0]['position']);
+
+        // Con id no se crean jugadores nuevos (el bug creaba uno por guardado).
+        $jugadoresDespues = (int) self::$pdo->query('SELECT COUNT(*) FROM players')->fetchColumn();
+        $this->assertSame($jugadoresAntes, $jugadoresDespues, 'El guardado no debe crear jugadores');
+    }
 }
