@@ -41,4 +41,11 @@ require_once __DIR__ . '/database/seeds/RolesSeeder.php';
 $rolesSeeder = new RolesSeeder();
 $rolesSeeder->run();
 
+// Torneos de demostración (equipos, jugadores, inscripciones, sorteos y
+// partidos con resultados). El seeder se omite solo si APP_ENV=production
+// (salvo SEED_DEMO_DATA=true).
+require_once __DIR__ . '/database/seeds/TournamentDemoSeeder.php';
+$demoSeeder = new TournamentDemoSeeder();
+$demoSeeder->run();
+
 echo "\n✅ All seeders completed successfully!\n";

@@ -120,6 +120,7 @@ class TeamService
                 'owner_email' => $ownerEmail !== '' ? $ownerEmail : null,
                 'owner_phone' => $ownerPhone !== '' ? $ownerPhone : null,
                 'image' => $data['image'] ?? null,
+                'formation' => $this->formacionNormalizada($data['formation'] ?? null),
             ]);
 
             // Captains: un array explícito manda, incluso vacío (alta del
@@ -212,6 +213,11 @@ class TeamService
                 'owner_phone' => $data['owner_phone'] ?? null,
                 'image' => $data['image'] ?? null,
             ], fn($v) => $v !== null);
+            // La formación sí puede volver a null (tablero automático): se
+            // persiste cuando el payload la trae, aunque venga vacía.
+            if (array_key_exists('formation', $data)) {
+                $fields['formation'] = $this->formacionNormalizada($data['formation']);
+            }
             // El slug es un permalink estable: no cambia al renombrar. Solo se
             // genera si falta (equipos previos a la columna o inserts directos).
             if (empty($team['slug'])) {
@@ -269,6 +275,17 @@ class TeamService
             return $base . '-' . $exceptId;
         }
         return $base . '-' . strtolower(substr(bin2hex(random_bytes(3)), 0, 6));
+    }
+
+    /**
+     * Formación del tablero: id del catálogo recortado (máx. 20); vacío/null =
+     * sin formación elegida (el tablero usa la de mejor encaje con la plantilla).
+     */
+    private function formacionNormalizada(mixed $valor): ?string
+    {
+        $formacion = trim((string) $valor);
+
+        return $formacion !== '' ? mb_substr($formacion, 0, 20) : null;
     }
 
     /**

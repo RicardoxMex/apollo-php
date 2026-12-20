@@ -43,8 +43,8 @@ cp .env.example .env          # (o php -r "copy('.env.example', '.env');")
 #    MySQL:
 #      DB_CONNECTION=mysql / DB_HOST / DB_USERNAME / DB_PASSWORD ...
 #
-php setup_database.php        # crea todas las tablas (migraciones 001..009)
-php run_seeders.php           # roles (admin/moderator/user/guest) + usuario admin
+php setup_database.php        # crea todas las tablas (migraciones 001..032)
+php run_seeders.php           # roles + admin + torneos de demostración
 
 # 4. Servidor de desarrollo
 composer start                # = php -S localhost:8000 -t public
@@ -54,6 +54,8 @@ curl http://localhost:8000/api/users/test
 ```
 
 Credenciales del seeder: **admin@apollo.local / admin123** (login real JWT en `POST /api/auth/login`).
+
+`run_seeders.php` también carga **torneos de demostración** (`database/seeds/TournamentDemoSeeder.php`): 10 torneos del admin que cubren los cinco estados (`draft`, `open`, `paused`, `live`, `finished`), los cinco formatos (`grupos`, `eliminacion-directa`, `doble-eliminacion`, `round-robin`, `liga`), deportes variados (Soccer, Basketball, Tennis, Esports, Volleyball), torneos por equipos e individuales, equipos con plantilla, inscripciones aceptadas, sorteos, partidos con marcadores y stats por jugador (incluye avances de cuadro, llave de perdedores y campeones). Es idempotente (se identifica por título) y se omite con `APP_ENV=production` salvo `SEED_DEMO_DATA=true`.
 
 ## ⚙️ Configuración (`.env`)
 

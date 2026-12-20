@@ -14,6 +14,7 @@ class Team extends Model
         'slug',
         'contact',
         'image',
+        'formation',
     ];
 
     protected $dates = [

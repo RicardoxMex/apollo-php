@@ -160,6 +160,33 @@ class TeamRosterTest extends SqliteTestCase
         $this->assertEquals(0, $players['Gari Portero']['is_starter']);
     }
 
+    public function test_create_and_update_team_persists_formation(): void
+    {
+        [$token] = $this->usuario('roster_formacion', 'roster.formacion@test.local');
+
+        [$status, $body] = $this->dispatchJson('POST', '/api/teams', [
+            'name' => 'Formación FC',
+            'formation' => '3-2-2#8',
+        ], $token);
+        $this->assertSame(201, $status, 'Alta con formación');
+        $this->assertSame('3-2-2#8', $body['data']['formation']);
+
+        $teamId = (int) $body['data']['id'];
+
+        [$status, $body] = $this->dispatchJson('PUT', "/api/teams/{$teamId}", [
+            'formation' => '4-3-3',
+        ], $token);
+        $this->assertSame(200, $status, 'PUT de formación');
+        $this->assertSame('4-3-3', $body['data']['formation']);
+
+        // Vuelta al tablero automático: null explícito limpia la formación.
+        [$status, $body] = $this->dispatchJson('PUT', "/api/teams/{$teamId}", [
+            'formation' => null,
+        ], $token);
+        $this->assertSame(200, $status, 'PUT sin formación');
+        $this->assertNull($body['data']['formation']);
+    }
+
     public function test_update_team_changes_roster_fields(): void
     {
         [$token] = $this->usuario('roster_editar', 'roster.editar@test.local');

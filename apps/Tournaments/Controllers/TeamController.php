@@ -65,6 +65,7 @@ class TeamController extends Controller
                 // como número y rechazaría teléfonos solo-dígitos (p. ej. 600111222).
                 'owner_phone' => ['nullable', 'string', 'regex:/^\+?[0-9][0-9\s().-]{5,29}$/'],
                 'image'    => 'nullable|string|max:500',
+                'formation' => 'nullable|string|max:20',
                 'captains' => 'nullable|array',
                 'players'  => 'nullable|array',
             ]);
@@ -96,16 +97,23 @@ class TeamController extends Controller
                 ], 403);
             }
 
-            $data = $this->validate($this->body(), [
+            $body = $this->body();
+            $data = $this->validate($body, [
                 'name'     => 'sometimes|string|max:100',
                 'contact'  => 'sometimes|nullable|string|max:255',
                 'owner_name'  => 'sometimes|nullable|string|max:150',
                 'owner_email' => 'sometimes|nullable|email|max:255',
                 'owner_phone' => ['sometimes', 'nullable', 'string', 'regex:/^\+?[0-9][0-9\s().-]{5,29}$/'],
                 'image'    => 'sometimes|nullable|string|max:500',
+                'formation' => 'sometimes|nullable|string|max:20',
                 'captains' => 'sometimes|nullable|array',
                 'players'  => 'sometimes|nullable|array',
             ]);
+            // `nullable` descarta los vacíos de `validated()`: conservar una
+            // formación null explícita (volver al tablero automático).
+            if (array_key_exists('formation', $body)) {
+                $data['formation'] = $body['formation'];
+            }
             $team = $this->teams->update($this->actorId(), (int) $id, $data);
             if (!$team) {
                 return $this->json(['error' => 'Equipo no encontrado'], 404);

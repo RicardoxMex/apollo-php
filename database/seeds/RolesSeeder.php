@@ -66,8 +66,13 @@ class RolesSeeder
                 'first_name' => 'System',
                 'last_name' => 'Administrator',
                 'status' => 'active',
-                'email_verified_at' => now()
             ]);
+
+            // `email_verified_at` no está en $fillable: la asignación directa
+            // es la única vía (create() la descartaba y el admin nacía sin
+            // verificar, rompiendo publicar/iniciar en BD frescas).
+            $admin->email_verified_at = now();
+            $admin->save();
 
             // Asignar rol de admin
             $admin->assignRole('admin');
